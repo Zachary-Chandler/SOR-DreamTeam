@@ -6,10 +6,11 @@ Loads the Texas Department of Public Safety (DPS) public sex offender registry b
 | --- | --- | --- |
 | `load_registry_pg.py` | DPS export zip -> schema `sor` (raw) | this file |
 | `transform_to_cleaned.py` | `sor` -> schema `cleaned` (what the app uses) | `docs/database/TRANSFORM.md` |
-| `apply_removals.py` | Deletes people named in DPS removal emails, keeps a ledger in schema `removals` | `docs/database/REMOVALS.md` |
+| `apply_removals.py` | Checks the database, parses a DPS removal email, removes those people from `sor` and `cleaned`, confirms they're gone, and keeps a ledger in schema `removals`. `--status` is a database health check | `docs/database/REMOVALS.md` |
+| `api/` | Read-only FastAPI app and browser dashboard over `cleaned` | `api/README.md` |
 | `inspect_registry.py` | Prints the tables and columns inside an export zip | |
 
-**Start with `SETUP.md`.** It has the full setup and the refresh routine. This README covers the loader in detail.
+**Start with `SETUP.md`** (installs Postgres on your Mac) **or `DOCKER.md`** (only needs Docker Desktop). Both have the refresh routine and the removal-notice steps. This README covers the loader in detail.
 
 ## Read this first
 

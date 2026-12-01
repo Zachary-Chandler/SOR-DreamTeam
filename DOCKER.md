@@ -30,12 +30,14 @@ Put the new zip in `data/` and run step 3 again.
 
 ## Removal notices
 
-Copy the `.eml` into `data/` (gitignored, along with `*.eml`). Apply it, then delete it:
+Download the DPS email from Gmail (⋮ → Download message) and copy the `.eml` into `data/` (gitignored, along with `*.eml`). Then:
 ```
-docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml --dry-run
-docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml
+docker compose run --rm pipeline python3 apply_removals.py --status                        # optional: is the database ready?
+docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml --dry-run      # optional: preview, changes nothing
+docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml                # remove them
 rm data/notice.eml
 ```
+One run checks the database, parses the email, reports who from it is in the database, removes them, and confirms they're gone (exit code `3` and their DPS numbers if anyone is left). Details and exit codes: the removal section of `SETUP.md`.
 
 ## Handy commands
 
@@ -43,6 +45,7 @@ rm data/notice.eml
 docker compose exec db psql -U postgres sor                 # SQL shell
 psql postgresql://postgres:postgres@localhost:5433/sor      # same, from your own psql (port 5433)
 docker compose run --rm pipeline python3 -m unittest discover tests
+docker compose run --rm pipeline python3 apply_removals.py --status   # database health check
 docker compose logs -f api
 docker compose down                                         # stop, keep data
 docker compose down -v                                      # stop and DELETE the database volume

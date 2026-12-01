@@ -28,14 +28,15 @@ transform_to_cleaned.py   -->  schema `cleaned`
 
 ## How it works
 
-1. **Read the notice.** Accepts a Gmail "Download message" `.eml`, a plain text body, or an HTML body, or stdin (`-`). For `.eml` files it decodes quoted-printable or base64 and prefers the `text/plain` part.
-2. **Parse.** Only lines after `Record(s):` that match `NAME  YYYY-MM-DD  DIGITS` are used. The DPS number is zero-padded to 8 digits and duplicates are dropped.
-3. **Sanity checks.**
-   - Refuses more than `--max` people (default 1000) from one notice, as a guard against a bad parse or a forged email.
-   - Reports how many people in the notice are present in `cleaned`, and warns when the surname in the email doesn't match the database. A mismatch is only a warning: the DPS number is the key, and DPS sometimes uses placeholder names such as `XX`.
-4. **Ledger.** Writes the DPS numbers to `removals.removed_individual` and a SHA-256 of the sorted list to `removals.notice`. Names and dates of birth are never stored.
-5. **Delete.** In one transaction, for each of `sor` and `cleaned`, it finds every table with a `dps_nbr`, `ind_idn` or `per_idn` column (any capitalization) and deletes the matching rows. Child tables go first, then `PERSON`, then `INDV`/`individual`. Lookup tables (`AGENCY`, `Counties`, `VAL`, ...) have no person keys and are left alone.
-6. **`--dry-run`** runs all of the above, including the ledger insert, then rolls back.
+It's one script, run by hand: `python3 apply_removals.py NOTICE [connection]`. There's no n8n, scheduler, approval email, or sender check. One run does five steps:
+
+1. **Database status.** Checks the database is reachable and that `sor` and `cleaned` exist. Stops with exit 1 if not, before reading the notice. `--status` runs only this step and prints row counts, the last raw load, ledger size, and any leftover staging schemas.
+2. **Parse.** Accepts a Gmail "Download message" `.eml`, a plain text body, or an HTML body, or stdin (`-`). For `.eml` files it decodes quoted-printable or base64 and prefers the `text/plain` part. Only lines after `Record(s):` that match `NAME  YYYY-MM-DD  DIGITS` are used. The DPS number is zero-padded to 8 digits and duplicates are dropped. Refuses (exit 2) a notice with no records or more than `--max` people (default 1000), as a guard against a bad parse.
+3. **Check who is in the database.** Reports how many people from the notice are in `sor` and in `cleaned`, says if this notice was applied before, and warns when the surname in the email doesn't match the database. A mismatch is only a warning: the DPS number is the key, and DPS sometimes uses placeholder names such as `XX`.
+4. **Remove.** In one transaction: writes the DPS numbers to the ledger `removals.removed_individual` and a SHA-256 of the sorted list to `removals.notice` (names and dates of birth are never stored); then for each of `sor` and `cleaned` finds every table with a `dps_nbr`, `ind_idn` or `per_idn` column (any capitalization) and deletes the matching rows. Child tables go first, then `PERSON`, then `INDV`/`individual`. Lookup tables (`AGENCY`, `Counties`, `VAL`, ...) have no person keys and are left alone. `--dry-run` does all of this, then rolls back.
+5. **Confirm.** Re-checks `sor` and `cleaned` for every DPS number in the notice and checks they are all in the ledger. Anyone still present is "missed": their DPS numbers are printed and the exit code is 3. People who were never in the database are "already gone", not misses, but they are still written to the ledger so a later refresh can't bring them back.
+
+Exit codes: 0 done, 1 error, 2 refused, 3 applied but someone missed.
 
 `transform_to_cleaned.py` calls the same code on `cleaned_new` before the swap. The `sor` schema has to be cleared by hand with `--reapply` after each raw load (see `SETUP.md`). Until then, removed people can sit in `sor` for a short window, which is one more reason nothing public should read from `sor`.
 
@@ -45,7 +46,7 @@ Run against a copy of the local database (2026-10-07 export), using the real DPS
 
 | check | result |
 |---|---|
-| Unit tests (`python3 -m unittest discover tests`) | 9 pass |
+| Unit tests (`python3 -m unittest discover tests`) | 9 pass (15 after the 2026-12-01 script-only rework) |
 | Records parsed from the real `.eml` | 158 of 158 |
 | People from the notice present in `cleaned` | 93 (the rest were already gone from the export) |
 | Surname-mismatch warnings | 2 (placeholder / truncated surnames in the email; DPS number matched) |
@@ -55,8 +56,12 @@ Run against a copy of the local database (2026-10-07 export), using the real DPS
 | Fresh `sor` + ledger, then `transform_to_cleaned.py` | 0 removed people in `cleaned`, 93 still in `sor` (expected) |
 | `--reapply` | 0 removed people in `sor` |
 
+### Script-only rework (2026-12-01)
+
+Status check, five-step output and post-removal confirmation added; the n8n workflow was dropped. Re-checked in Docker against a throwaway database with fake data: `--status`, `--dry-run` (database unchanged), apply (only the notice's people removed from `sor` and `cleaned`, a non-listed person kept, all 3 in the ledger), same notice again (0 rows, exit 0), `--reapply`, and a run against a database with no `sor` (stops at step 1, exit 1). The real 2026-10-03 notice still parses to 158 of 158 records.
+
 ## Known gaps
 
-- When a notice is applied a second time, the script still prints "Ledger updated and rows removed." even though nothing changed. The per-table lines (none printed) are the real result.
+- The script doesn't check who sent the email. Whoever runs it confirms the email really came from DPS. The `--max` cap only limits the damage from a bad file.
 - The ledger never expires. If someone removed earlier has to register again under the same DPS number, the ledger keeps deleting them from every refresh. The only fix today is by hand: `DELETE FROM removals.removed_individual WHERE dps_nbr = '...'`, then re-run the transform.
 - Anything that copies registry data elsewhere (exports, caches, a deployed API database) is outside this script and needs its own removal step.
