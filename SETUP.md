@@ -1,5 +1,7 @@
 # Local setup
 
+> Prefer Docker? `DOCKER.md` runs the same pipeline with nothing installed but Docker Desktop.
+
 This covers getting a full local copy of the pipeline running: raw export -> `sor` schema -> `cleaned` schema, with DPS removal notices applied to both. Three scripts, three owners:
 
 1. **Raw load** (`load_registry_pg.py`, Roman) — loads the DPS export zip into schema `sor`.
@@ -39,7 +41,7 @@ python3 transform_to_cleaned.py postgresql://localhost/sor
 python3 apply_removals.py --reapply postgresql://localhost/sor
 ```
 
-Step 3 prints `no ledger found` until the first removal notice has been applied; that's fine.
+Step 3 prints `no ledger found ... nothing to reapply` until the first removal notice has been applied; that's fine.
 
 ## Verify
 
@@ -56,24 +58,43 @@ psql sor -c 'SELECT * FROM removals.notice ORDER BY applied_at'
 
 Tests (no database needed): `python3 -m unittest discover tests`
 
+Database health check (schemas present, row counts, last load, ledger size): `python3 apply_removals.py --status postgresql://localhost/sor`
+
 ## Removing people per DPS removal notices
 
-DPS emails a list of people who must be removed from any registry copy we maintain (Texas Code of Criminal Procedure Ch. 62.251). The email comes from `TxSOR@dps.texas.gov` with the subject "Removal from Texas Sex Offender Registry". Apply each one as soon as it arrives; don't wait for the next refresh.
+DPS emails a list of people who must be removed from any registry copy we maintain (Texas Code of Criminal Procedure Ch. 62.251). The email comes from `TxSOR@dps.texas.gov` with the subject "Removal from Texas Sex Offender Registry". Apply each one as soon as it arrives; don't wait for the next refresh. It's one script, run by hand. There's no n8n, scheduler, or approval email.
 
 1. Download the email from Gmail (⋮ → Download message, gives a `.eml`) to somewhere **outside the repo**, such as `~/Downloads`. It lists real names and dates of birth; `.gitignore` excludes `*.eml` as a backstop. Saving just the body as a `.txt` also works.
-2. Preview, then apply:
+2. Run it:
 
 ```
-python3 apply_removals.py ~/Downloads/notice.eml postgresql://localhost/sor --dry-run   # preview, changes nothing
-python3 apply_removals.py ~/Downloads/notice.eml postgresql://localhost/sor             # apply
+python3 apply_removals.py --status postgresql://localhost/sor                             # optional: is the database ready?
+python3 apply_removals.py ~/Downloads/notice.eml postgresql://localhost/sor --dry-run   # optional: preview, changes nothing
+python3 apply_removals.py ~/Downloads/notice.eml postgresql://localhost/sor             # remove them
 ```
 
-3. Check the output. Expect `N of M people in the notice are in cleaned`, where N is usually lower than M (people already gone from the export). A `WARNING ... notice says ...` line means the surname in the email doesn't match the database for that DPS number. The person is still removed; glance at it in case the email is wrong.
-4. Delete the `.eml` once it's applied, or keep it somewhere private if the team needs a paper trail.
+One run does five steps and prints a line for each:
+
+```
+[1/5] database ok (sor 108280, cleaned 108280 individuals; ledger has 158 people)
+[2/5] parsed 158 people from the notice
+[3/5] 93 of 158 are in the database (sor 93, cleaned 93); the rest are already gone from the export
+[4/5] deleted 1234 rows: ...per table...
+[5/5] confirmed: none of the 158 people are left in sor or cleaned, and all 158 are in the ledger. Done.
+```
+
+- **Step 1** stops the run if the database is unreachable or `sor`/`cleaned` haven't been loaded yet. Nothing is changed.
+- **Step 3** `WARNING ... notice says ...` means the surname in the email doesn't match the database for that DPS number. The person is still removed (the DPS number is the key); glance at it in case the email is wrong.
+- **Step 5** `PARTIAL` (exit code 3) lists the DPS numbers still present. Re-run the same command and look at any error above it.
+
+3. Delete the `.eml` once it's applied, or keep it somewhere private if the team needs a paper trail.
+
+Exit codes: `0` done, `1` error (database not ready, psql, unreadable file), `2` refused (no records in the file, or more than `--max` people, default 1000), `3` applied but someone was missed.
 
 - Keyed on `dps_nbr` only (zero-padded to 8 digits). Names and dates of birth in the email are used for a warning on mismatch and are never stored.
 - Deletes from `cleaned` and `sor` in one transaction, and records the DPS numbers in a ledger, `removals.removed_individual`, which lives outside both rebuilt schemas.
 - `transform_to_cleaned.py` re-applies the ledger to `cleaned_new` before the swap, so a refresh never brings a removed person back into `cleaned`. After each raw load, run `python3 apply_removals.py --reapply postgresql://localhost/sor` to clear them from `sor` as well.
-- Safe to re-run with the same notice. Refuses a notice listing more than 1000 people (`--max N` to override).
-- Tests: `python3 -m unittest discover tests`.
+- Safe to re-run with the same notice.
+- The script does not check who sent the email. Only run it on the real DPS email.
 - Anything outside this database that holds registry data (exports, a deployed copy for the API) needs the same notice applied there too.
+- Using Docker instead? Same commands via `docker compose run --rm pipeline ...`; see `DOCKER.md`.
