@@ -68,5 +68,51 @@ class ReadNoticeTest(unittest.TestCase):
         self.assertEqual(self.dps(eml.encode()), self.DPS)
 
 
+class ParseArgsTest(unittest.TestCase):
+    def test_flags_anywhere(self):
+        for argv in (["n.eml", "postgresql://h/db", "--dry-run"],
+                     ["n.eml", "--dry-run", "postgresql://h/db"],
+                     ["--dry-run", "n.eml", "postgresql://h/db"]):
+            ns = ar.parse_args(argv)
+            self.assertEqual(ns.args, ["n.eml", "postgresql://h/db"])
+            self.assertTrue(ns.dry_run)
+
+    def test_status_and_reapply(self):
+        self.assertTrue(ar.parse_args(["--status"]).status)
+        self.assertTrue(ar.parse_args(["--reapply", "postgresql://h/db"]).reapply)
+
+
+class FlowWithoutDatabaseTest(unittest.TestCase):
+    """The parts of a run that stop before touching the database."""
+
+    def setUp(self):
+        self._status = ar.db_status
+        self.lines = []
+
+    def tearDown(self):
+        ar.db_status = self._status
+
+    def test_stops_when_database_not_ready(self):
+        ar.db_status = lambda conn: {"outcome": "blocked", "message": "schema(s) sor not found"}
+        with self.assertRaises(ar.DbError):
+            ar.process_notice(NOTICE.encode(), None, say=self.lines.append)
+
+    def test_refuses_notice_without_records(self):
+        ar.db_status = lambda conn: {"outcome": "ok", "counts": {}, "ledger": None, "warnings": []}
+        with self.assertRaises(ar.Refusal):
+            ar.process_notice(b"hello", None, say=self.lines.append)
+
+    def test_refuses_over_max(self):
+        ar.db_status = lambda conn: {"outcome": "ok", "counts": {}, "ledger": None, "warnings": []}
+        with self.assertRaises(ar.Refusal):
+            ar.process_notice(NOTICE.encode(), None, max_n=2, say=self.lines.append)
+
+    def test_status_text(self):
+        st = {"db_reachable": True, "outcome": "ok", "schemas": {"sor": True, "cleaned": True, "removals": False},
+              "counts": {"sor_individuals": 5, "cleaned_individuals": 5}, "sor_loaded": None, "ledger": None,
+              "warnings": [], "message": "database reachable; sor and cleaned present"}
+        self.assertIn("cleaned individuals: 5", ar.format_status(st))
+
+
 if __name__ == "__main__":
     unittest.main()
