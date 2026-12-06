@@ -9,3 +9,5 @@ data/
 *.sqlite
 __pycache__/
 docs/
+!docs/database/
+models/*.onnx

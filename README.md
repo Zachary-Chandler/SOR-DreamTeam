@@ -7,12 +7,22 @@ Loads the Texas Department of Public Safety (DPS) public sex offender registry b
 | `load_registry_pg.py` | DPS export zip -> schema `sor` (raw) | this file |
 | `transform_to_cleaned.py` | `sor` -> schema `cleaned` (what the app uses) | `docs/database/TRANSFORM.md` |
 | `apply_removals.py` | Checks the database, parses a DPS removal email, removes those people from `sor` and `cleaned`, confirms they're gone, and keeps a ledger in schema `removals`. `--status` is a database health check | `docs/database/REMOVALS.md` |
-| `api/` | Read-only FastAPI app and browser dashboard over `cleaned` | `api/README.md` |
+| `check_photo_links.py` | Checks each registrant's DPS photo link and flags the ones that don't resolve (R12); `--report` lists them | `docs/database/PHOTOS.md` |
+| `refresh.py` | Biweekly refresh: load + clean + reapply removals, then a diff of who was added, changed or dropped, and address/event history (R2) | `docs/REFRESH.md` |
+| `api/` | FastAPI app and browser dashboard: search, detail, team entries, face match, review queue, CCTV alerts, admin health and audit | `api/README.md` |
+| `manage_users.py` | Users, roles (analyst, reviewer, admin) and API keys | `docs/SECURITY.md` |
+| `embed_faces.py`, `facematch/` | Face index of the DPS photos for matching | `docs/FACE_MATCH.md` |
+| `cctv_client.py` | Proof-of-concept CCTV client: sends camera frames with a face to the API, prints alerts | `docs/FACE_MATCH.md` |
+| `evaluate_matching.py`, `loadtest_match.py` | Accuracy/fairness report by demographic group; load test (20 queries/s target) | `docs/FACE_MATCH.md` |
 | `inspect_registry.py` | Prints the tables and columns inside an export zip | |
 | `demo/` | Fake-data generator and a one-command demo of the whole pipeline | `demo/README.md` |
-| `tests/` | Unit tests, no database needed: `python3 -m unittest discover tests` | |
+| `tests/` | Unit tests, no database needed: `python3 -m unittest discover tests` (face tests skip without opencv) | |
+
+**Sponsor requirements:** `docs/REQUIREMENTS.md` maps each requirement (R1-R12, F1-F10, NF1-NF5) to where it's built and how it's tested.
 
 **Just want to try it?** Run `./demo/run_demo.sh` (needs only Docker Desktop). It loads 250 made-up people through the whole pipeline and opens the dashboard on http://localhost:8001. No DPS account and no real data are needed. See `demo/README.md`.
+
+**Checking that a fresh install works?** Run `./demo/run_demo.sh dryrun` (or `python3 demo/dry_run.py <db>` with local Postgres). It runs every step on the fake data, checks the result after each one, and prints a PASS/FAIL table. See `demo/DRY_RUN.md`.
 
 **Start with `SETUP.md`** (installs Postgres on your Mac) **or `DOCKER.md`** (only needs Docker Desktop). Both have the refresh routine and the removal-notice steps. This README covers the loader in detail.
 
@@ -27,7 +37,7 @@ Loads the Texas Department of Public Safety (DPS) public sex offender registry b
 
 - PostgreSQL 18 (the version `docs/database/schema.sql` was dumped from; the loader alone works on 16+)
 - The `psql` command-line client on your PATH (the loader calls it)
-- Python 3.8 or later (standard library only; nothing to install)
+- Python 3.8 or later. The pipeline scripts use only the standard library; the API and face matching need `pip install -r api/requirements.txt`
 - A free TxDPS Public Website account to download the export
 
 ## Setup

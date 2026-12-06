@@ -1,0 +1,12 @@
+# HTTPS in front of the API (NF3). `tls internal` makes Caddy its own local CA; for a real
+# hostname, replace the site address with it and delete the `tls internal` line to get a
+# Let's Encrypt certificate. Plain http on :80 redirects to https.
+{$SITE_ADDRESS:localhost} {
+	tls internal
+	encode gzip
+	reverse_proxy api:8000 {
+		# Spread requests across API containers if you scale them: docker compose up --scale api=3
+		lb_policy least_conn
+		health_uri /health
+	}
+}

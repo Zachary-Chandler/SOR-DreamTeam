@@ -17,6 +17,7 @@ Then open **http://localhost:8001** and search for `SAMPLE`, `EXAMPLE` or `STUBB
 | `./demo/run_demo.sh` | The refresh routine: raw load (`load_registry_pg.py`), the cleaning transform (`transform_to_cleaned.py`) with its raw vs. cleaned row-count report, and the removal ledger being re-applied |
 | `./demo/run_demo.sh remove` | A DPS removal notice being applied: a dry-run preview, then the 5-step removal with confirmation. Search for the removed names afterward and they're gone |
 | `./demo/run_demo.sh` (again) | A full refresh. Removed people **stay** removed, because the ledger is re-applied |
+| `./demo/run_demo.sh dryrun` | The whole thing as an automated acceptance test: load, clean, API, removal, refresh, with a PASS/FAIL check after every step. See `DRY_RUN.md` |
 | `./demo/run_demo.sh status` | Database health check: schemas, row counts, last load, ledger size |
 | `./demo/run_demo.sh test` | Unit tests for the removal-notice parser |
 | `./demo/run_demo.sh down` | Stops the demo and deletes its database |

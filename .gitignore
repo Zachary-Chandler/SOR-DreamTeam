@@ -17,3 +17,7 @@ __pycache__/
 # Local environment
 .env
 .venv/
+
+# Face models: downloaded by models/download_models.py
+models/*.onnx
+models/*.part

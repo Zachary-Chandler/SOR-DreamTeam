@@ -17,7 +17,7 @@ This covers getting a full local copy of the pipeline running: raw export -> `so
   echo 'export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"' >> ~/.zshrc
   source ~/.zshrc
   ```
-- Python 3.8+ (standard library only, nothing to `pip install`)
+- Python 3.8+. The pipeline scripts need nothing else. For the API, the dashboard and face matching: `python3 -m venv .venv && .venv/bin/pip install -r api/requirements.txt`
 - A free TxDPS Public Website account, to download the export zip from https://sor.dps.texas.gov (Download Registry)
 
 ## First-time setup
@@ -29,6 +29,16 @@ psql sor -f docs/database/schema.sql          # creates the `cleaned` schema
 
 ## Every refresh cycle (~every 2 weeks)
 
+The one-command way: save the new zip in `data/` and run
+
+```
+.venv/bin/python refresh.py postgresql://localhost/sor --photo-check --embed
+```
+
+That runs the four steps below, then records who was added, changed or dropped, and keeps address
+and event history (R2). To schedule it, see `docs/REFRESH.md`. The steps, if you'd rather run them
+one at a time:
+
 ```
 # 1. Raw load (Roman's loader) - replaces schema `sor` with the new export, zero downtime
 python3 load_registry_pg.py 20261007_DATA-CURRENT.zip postgresql://localhost/sor
@@ -39,9 +49,28 @@ python3 transform_to_cleaned.py postgresql://localhost/sor
 
 # 3. Re-apply the removal ledger to `sor` (step 1 rebuilt it from the export)
 python3 apply_removals.py --reapply postgresql://localhost/sor
+
+# 4. Check the DPS photo links and flag the broken ones (R12; docs/database/PHOTOS.md)
+python3 check_photo_links.py postgresql://localhost/sor
 ```
 
 Step 3 prints `no ledger found ... nothing to reapply` until the first removal notice has been applied; that's fine.
+
+### Face matching (once, then `--embed` keeps it current)
+
+```
+.venv/bin/python models/download_models.py                  # about 40 MB
+.venv/bin/python embed_faces.py postgresql://localhost/sor  # first run fetches every DPS photo
+.venv/bin/python evaluate_matching.py postgresql://localhost/sor   # accuracy/fairness report (NF2)
+```
+
+### Users
+
+```
+python3 manage_users.py postgresql://localhost/sor add yourname --role admin    # prints your API key once
+```
+
+Then start the API (`api/README.md`) and paste the key into the dashboard. Roles and HTTPS: `docs/SECURITY.md`.
 
 ## Verify
 
