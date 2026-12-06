@@ -9,6 +9,10 @@ Loads the Texas Department of Public Safety (DPS) public sex offender registry b
 | `apply_removals.py` | Checks the database, parses a DPS removal email, removes those people from `sor` and `cleaned`, confirms they're gone, and keeps a ledger in schema `removals`. `--status` is a database health check | `docs/database/REMOVALS.md` |
 | `api/` | Read-only FastAPI app and browser dashboard over `cleaned` | `api/README.md` |
 | `inspect_registry.py` | Prints the tables and columns inside an export zip | |
+| `demo/` | Fake-data generator and a one-command demo of the whole pipeline | `demo/README.md` |
+| `tests/` | Unit tests, no database needed: `python3 -m unittest discover tests` | |
+
+**Just want to try it?** Run `./demo/run_demo.sh` (needs only Docker Desktop). It loads 250 made-up people through the whole pipeline and opens the dashboard on http://localhost:8001. No DPS account and no real data are needed. See `demo/README.md`.
 
 **Start with `SETUP.md`** (installs Postgres on your Mac) **or `DOCKER.md`** (only needs Docker Desktop). Both have the refresh routine and the removal-notice steps. This README covers the loader in detail.
 
