@@ -1,44 +1,81 @@
 # Griffin365 REST API
 
-This FastAPI app reads **existing** `cleaned` PostgreSQL tables and views. It does **not** create or load the database.
+A FastAPI app over the `cleaned` registry data, plus the app's own data: team entries, face
+matching, reviews, the audit log and the run log. It does **not** load the registry. Run
+`SETUP.md` (or `DOCKER.md`) first.
 
 ## Start
 
-From the repository root, after completing `SETUP.md` and loading/transformation:
+From the repository root:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate   # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r api/requirements.txt
-cp api/.env.example .env   # Windows: copy api\.env.example .env
-# Edit .env for your PostgreSQL URL, UI origin, and API key
+cp api/.env.example .env    # Windows: copy api\.env.example .env; then edit DATABASE_URL
+python3 models/download_models.py          # face models, for /api/match (optional)
 uvicorn api.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs to test the endpoints.
+Open http://127.0.0.1:8000 for the dashboard, or http://127.0.0.1:8000/docs for the API.
+On start-up the API creates its own schemas if they're missing (`docs/database/app_schema.sql`).
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/health` | Server liveness (does not test database) |
-| GET | `/api/individuals?name=Smith&limit=20&offset=0` | Paginated name search |
-| GET | `/api/individuals/{ind_idn}` | Person names and offense summary |
-| GET | `/api/individuals/{ind_idn}/offenses` | Paginated offense codes/dates |
+**Users:** create one per person with `python3 manage_users.py add NAME --role analyst|reviewer|admin`
+and send the key as `X-API-Key`. Until the first user exists, the API runs in local development
+mode (everyone is an admin). See `docs/SECURITY.md`.
 
-### UI example (JavaScript)
+**Production:** `uvicorn api.main:app --workers 4` behind HTTPS (`docker compose --profile https up`).
+See `docs/SECURITY.md` and `docs/FACE_MATCH.md`.
 
-```js
-const response = await fetch('http://localhost:8000/api/individuals?name=Smith', {
-  headers: { 'X-API-Key': 'your-dev-key' }
-});
-if (!response.ok) throw new Error(`API returned ${response.status}`);
-const { items } = await response.json();
-console.log(items);
+## Endpoints
+
+| Method | Endpoint | Role | Purpose |
+|---|---|---|---|
+| GET | `/health` | none | Server liveness (doesn't test the database) |
+| GET | `/api/me` | any | Who the key belongs to, and whether dev mode is on |
+| GET | `/api/individuals?q=&by=name\|id\|address\|offense&limit=&offset=` | analyst | Search (R4, F3). `name=` still works for name search |
+| GET | `/api/individuals/{ind_idn}` | analyst | Detail (R6, F4): names, decoded person fields, photo URL and `photo_check` flag, current and previous addresses, event timeline, team entries, face-index status |
+| GET | `/api/individuals/{ind_idn}/offenses` | analyst | Offense history with descriptions, citation, status, jurisdiction (R5) |
+| POST | `/api/individuals/{ind_idn}/entries` | analyst | Add a note, sighting, address or report to a registrant (R1) |
+| POST / GET | `/api/entries` | analyst | Entries about someone not in the registry (`subject_name`), and listing entries |
+| POST | `/api/match` | analyst | Multipart `image`, `source=photo\|license\|cctv`, optional `camera`, `note`, `top_k`. Returns candidates with scores (R7, F6, F8) |
+| GET | `/api/match/status` | analyst | Whether face matching is ready, and how many faces are indexed |
+| GET | `/api/match/{id}`, `/api/match/{id}/image` | analyst | A past request and its (downscaled) image |
+| GET | `/api/review/queue` | reviewer | Candidates waiting for a decision (R8, F9) |
+| POST | `/api/review/{candidate_id}` | reviewer | `{"decision": "confirm"\|"reject", "note": "..."}`. 409 if already decided |
+| GET | `/api/alerts?after=` | analyst | CCTV candidates at or above the threshold (R9, F10) |
+| GET | `/api/admin/health` | admin | Health dashboard data (R10) |
+| GET | `/api/admin/audit?start=&end=&actor=&action=&outcome=&format=json\|csv` | admin | Audit trail (R11) |
+
+### Example
+
+```bash
+curl -H "X-API-Key: $KEY" "http://127.0.0.1:8000/api/individuals?q=SMITH&by=name"
+curl -H "X-API-Key: $KEY" -F image=@photo.jpg -F source=photo http://127.0.0.1:8000/api/match
 ```
 
-**Security and data handling:** The API does not return street addresses, coordinates, or bulk exports. It has no write routes. For any deployment outside a trusted local environment, add server-side authentication, rate limiting, logging, HTTPS, and a removal/suppression workflow that prevents DPS removal-notice records from being served, including after each refresh. A browser-visible API key is **not** a secret; do not rely on `X-API-Key` in public frontend JavaScript as access control. Prefer a backend-for-frontend session or another server-side authorization mechanism. Limit database privileges to `SELECT` on the required `cleaned` views/tables. Review DPS terms and applicable laws before public use. Removal notices are applied to the local database by `apply_removals.py` (see `SETUP.md`); any separately deployed database needs them applied too.
+## Dashboard
 
-**Notes:** Search matches every name on file, including aliases (DPS name type `S`), and returns one row per person under their base name (type `B`); `matched_names` lists the names that matched. Search `offset` paginates people. `off_cod` and `ost_cod` are raw codes, not human-readable labels. The transform recreates the `cleaned` schema, so database grants may need reapplication after a refresh.
+http://127.0.0.1:8000/ is a single HTML page served by the API (no Node.js or build step). Tabs:
 
-## Browser testing dashboard
+- **Search:** by name, ID, address or offense; click a row for the detail view. The detail view shows
+  the photo (or a warning if the photo link is broken), aliases, addresses, timeline, offenses and
+  team entries, with a form to add one.
+- **Face match:** upload a photo or license and see the candidates.
+- **Review queue** (reviewers): the submitted image next to the registrant's photo, with Confirm and Reject.
+- **CCTV alerts:** updates every 10 seconds, and a badge counts new alerts.
+- **Admin** (admins): health and recent runs, and the audit trail with CSV download.
 
-Run the same API server and open **http://127.0.0.1:8000/** to use the built-in dashboard. It supports name search, result pagination, individual details, and offense pagination. The UI is served by FastAPI, so it does not require Node.js, a frontend build, or additional CORS setup. Enter your development API key under the expandable option if `API_KEY` is set in `.env`. The dashboard does not store the key, but it is visible to the browser, so only use it for local testing. Database loading is still required before searches return data.
+Tabs are shown or hidden by role. Paste your key in the box at the top. It's held in memory only,
+so reloading the page clears it.
+
+## Data handling
+
+- Registry reads go through a read-only database connection. The API writes only to its own schemas
+  (`audit`, `app`, `user_data`, `facematch`).
+- Street addresses are shown to logged-in staff (R6). No bulk export: searches need at least 2
+  characters, a wildcard-only search is refused, and results are paged.
+- Every search, view, match, review and denied request is logged in `audit.event`.
+- Removal notices (`apply_removals.py`) also delete the person's face embedding, match candidates,
+  team entries and history. Any copy of the data outside this database needs them applied too.
+- Review DPS terms and Texas law before any use beyond the project team.

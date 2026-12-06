@@ -102,7 +102,7 @@ def generate(n_people):
     people = []  # (name_txt, dob, dps) for the removal notice
 
     for code, desc, cite in OFFENSES:
-        rows["OFF_CODE_SOR"].append(["TEX", "", "", code, 1, desc, "A", cite, ts(date(2000, 1, 1)), ""])
+        rows["OFF_CODE_SOR"].append(["TEX", "TEX", "TX", code, 1, desc, "A", cite, ts(date(2000, 1, 1)), ""])
 
     rows["Institute"].append([1, "DEMO", "DEMO STATE UNIVERSITY"])
     rows["InstituteCampus"].append([1, 1, "MAIN CAMPUS"])
@@ -119,7 +119,8 @@ def generate(n_people):
         people.append((base, dob, dps))
 
         rows["INDV"].append([ind, dps])
-        rows["PERSON"].append([ind, per, sex, rnd.choice("WBWWAI"), rnd.randrange(500, 605),
+        inches = rnd.randrange(58, 78)  # 4'10" to 6'5", stored like DPS: feet then inches ("510")
+        rows["PERSON"].append([ind, per, sex, rnd.choice("WBWWAI"), (inches // 12) * 100 + inches % 12,
                                rnd.randrange(130, 260), rnd.choice(["BRO", "BLK", "BLN", "GRY"]),
                                rnd.choice(["BRO", "BLU", "GRN", "HAZ"]), rnd.choice(["N", "H"])])
         rows["NAME"].append([ids["nam"], per, "B", base, last, first]); ids["nam"] += 1
@@ -132,14 +133,14 @@ def generate(n_people):
         for _ in range(rnd.randrange(1, 4)):
             code = rnd.choice(OFFENSES)[0]
             when = dob + timedelta(days=rnd.randrange(365 * 18, 365 * 45))
-            rows["Offense"].append([ind, ids["off"], "TEX", "", "", code, 1, "", rnd.choice("YN"),
+            rows["Offense"].append([ind, ids["off"], "TEX", "TEX", "TX", code, 1, "", rnd.choice("YN"),
                                     rnd.choice(["APAR", "AINC", "APRO", "UNKN"]), "", ts(when), 1, "", ""])
             ids["off"] += 1
 
         city, county, zipc = rnd.choice(CITIES)
         addr = ids["addr"]; ids["addr"] += 1
         rows["Address"].append([addr, ind, str(rnd.randrange(100, 9999)), rnd.choice(STREETS), "", "",
-                                city, "", zipc, county, "", ""])
+                                city, "TX", zipc, county, "", ""])
         evt = ids["evt"]; ids["evt"] += 1
         rows["RegistrationEvent"].append([ind, evt, rnd.choice(["VER", "REG", "COS"]),
                                           ts(date(2026, 1, 1) + timedelta(days=rnd.randrange(0, 300))),
@@ -150,17 +151,70 @@ def generate(n_people):
             rows["Education"].append([edu, ind, 1, "N", "Y", "DEMO STATE UNIVERSITY", "MAIN CAMPUS", "DENTON"])
             rows["EducationEvent"].append([ids["eev"], evt, ind, "VAL", edu]); ids["eev"] += 1
 
-    # A few lookup rows so the code tables aren't empty.
-    for col, val, txt in [("SEX_COD", "M", "MALE"), ("SEX_COD", "F", "FEMALE"),
-                          ("TYP_COD", "B", "BASE NAME"), ("TYP_COD", "S", "ALIAS"),
-                          ("PDV_COD", "VAL", "VALID ADDRESS")]:
-        rows["TableCodes"].append(["dbo", "DEMO", col, val, txt, ""])
-    rows["TBL"].append([1, "PERSON", "PERSON", "", "", 1])
-    rows["COL"].append([1, 1, "SEX_COD", "SEX", 1])
-    rows["VAL"].extend([[1, 1, "M", "MALE", "A", "MALE", "", 1], [2, 1, "F", "FEMALE", "A", "FEMALE", "", 1]])
+    # Code tables shaped like the real export's, so the app shows readable labels (R5).
+    for tbl, col, val, txt in [
+            ("Offense", "OST_COD", "AINC", "INCARCERATION"), ("Offense", "OST_COD", "APAR", "PAROLE/MANDATORY SUPERVISION"),
+            ("Offense", "OST_COD", "APRO", "PROBATION/COMMUNITY SUPERVISION"),
+            ("Offense", "OST_COD", "UNKN", "NOT REPORTED / UNKNOWN"),
+            ("Offense", "COO_COD", "TEX", "Texas Offenses"), ("Offense", "COJ_COD", "TEX", "Texas"),
+            ("PERSON", "RAC_COD", "W", "WHITE"), ("PERSON", "RAC_COD", "B", "BLACK"),
+            ("PERSON", "RAC_COD", "A", "ASIAN"), ("PERSON", "RAC_COD", "I", "AMERICAN INDIAN"),
+            ("INDV", "RSK_COD", "1", "High"), ("INDV", "RSK_COD", "2", "Moderate"), ("INDV", "RSK_COD", "3", "Low"),
+            ("INDV", "RSK_COD", "N", "Not Reported"), ("AddressEvent", "PDV_COD", "VAL", "Texas Resident")]:
+        rows["TableCodes"].append(["dbo", tbl, col, val, txt, ""])
+    cch = {("PERSON", "SEX_COD"): [("M", "MALE"), ("F", "FEMALE")],
+           ("PERSON", "HAI_COD"): [("BRO", "Brown"), ("BLK", "Black"), ("BLN", "Blonde or Strawberry"),
+                                   ("GRY", "Gray or Partially Gray")],
+           ("PERSON", "EYE_COD"): [("BRO", "BROWN"), ("BLU", "BLUE"), ("GRN", "GREEN"), ("HAZ", "HAZEL")],
+           ("PERSON", "ETH_COD"): [("N", "NON-HISPANIC"), ("H", "HISPANIC")],
+           ("ADDRESS", "COU_TXT"): [("121", "DENTON"), ("227", "TRAVIS"), ("057", "DALLAS"),
+                                    ("101", "HARRIS"), ("071", "EL PASO")]}
+    tbl_ids, col_id, val_id = {}, 0, 0
+    for (tbl, col), values in cch.items():
+        if tbl not in tbl_ids:
+            tbl_ids[tbl] = len(tbl_ids) + 1
+            rows["TBL"].append([tbl_ids[tbl], tbl, tbl, "", "", 1])
+        col_id += 1
+        rows["COL"].append([col_id, tbl_ids[tbl], col, col, 1])
+        for val, txt in values:
+            val_id += 1
+            rows["VAL"].append([val_id, col_id, val, txt, "A", txt, "", 1])
     rows["VAL_RELN"].append([1, 1, 2, "", 1])
-    rows["PlaceCodes"].extend([["CTY", c[0][:3], c[0]] for c in CITIES])
+    rows["PlaceCodes"].append(["USS", "TX", "Texas"])
     return rows, people
+
+
+# What the --update export changes relative to the base one (refresh.py's diff must find exactly this).
+UPDATE_CHANGES = {"added": ["99000251"], "dropped": ["99000013"], "changed": ["99000011", "99000012"]}
+
+
+def make_update(rows):
+    """The next "biweekly" export: one person added, one dropped, one moved, one with a new offense."""
+    rows = {t: [list(r) for r in rs] for t, rs in rows.items()}
+    ind_of = {r[1]: r[0] for r in rows["INDV"]}
+    moved, new_off, gone = ind_of["99000011"], ind_of["99000012"], ind_of["99000013"]
+    for r in rows["Address"]:
+        if r[1] == moved:
+            r[2], r[3], r[6], r[8], r[9] = "77", "NEWPLACE AVE", "DALLAS", "75201", "057"
+    max_off = max(r[1] for r in rows["Offense"])
+    rows["Offense"].append([new_off, max_off + 1, "TEX", "TEX", "TX", "DEMO04", 1, "", "N", "APRO", "",
+                            ts(date(2026, 11, 1)), 1, "", ""])
+    pers = {r[0]: r[1] for r in rows["PERSON"]}
+    gone_per = pers[gone]
+    for t, col in [("INDV", 0), ("PERSON", 0), ("INDV_SOR", 0), ("Offense", 0), ("Address", 1),
+                   ("RegistrationEvent", 0), ("AddressEvent", 2), ("Education", 1), ("EducationEvent", 2)]:
+        rows[t] = [r for r in rows[t] if r[col] != gone]
+    for t in ("NAME", "BRTHDATE"):
+        rows[t] = [r for r in rows[t] if r[1] != gone_per]
+    ind, per = max(ind_of.values()) + 1, max(pers.values()) + 1
+    rows["INDV"].append([ind, "99000251"])
+    rows["PERSON"].append([ind, per, "M", "W", 510, 180, "BRO", "BRO", "N"])
+    rows["NAME"].append([max(r[0] for r in rows["NAME"]) + 1, per, "B", "NEWCOMER,ALEX", "NEWCOMER", "ALEX"])
+    rows["BRTHDATE"].append([max(r[0] for r in rows["BRTHDATE"]) + 1, per, "B", ts(date(1980, 5, 5))])
+    rows["INDV_SOR"].append([ind, "99000251", "3", "N", "N", "", "", "N"])
+    rows["Offense"].append([ind, max_off + 2, "TEX", "TEX", "TX", "DEMO01", 1, "", "N", "APAR", "",
+                            ts(date(2015, 3, 3)), 1, "", ""])
+    return rows
 
 
 def write_zip(path, rows):
@@ -187,6 +241,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("output_dir", nargs="?", default=str(Path(__file__).resolve().parent.parent / "data" / "demo"))
     ap.add_argument("--people", type=int, default=250)
+    ap.add_argument("--update", action="store_true",
+                    help="also write DEMO-FAKE_DATA-UPDATE.zip, the next export with known changes")
     a = ap.parse_args()
 
     out = Path(a.output_dir)
@@ -194,6 +250,9 @@ def main():
     rows, people = generate(a.people)
     write_zip(out / f"{ROOT}.zip", rows)
     write_notice(out / "demo_removal_notice.txt", people[:3])
+    if a.update:
+        write_zip(out / f"{ROOT}-UPDATE.zip", make_update(rows))
+        print(f"wrote {out / (ROOT + '-UPDATE.zip')} (changes: {UPDATE_CHANGES})")
     print(f"wrote {out / (ROOT + '.zip')} ({len(people)} fake people, "
           f"{len(rows['Offense'])} offenses)")
     print(f"wrote {out / 'demo_removal_notice.txt'} (removes: "

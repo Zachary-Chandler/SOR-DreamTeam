@@ -571,6 +571,95 @@ CREATE VIEW cleaned.individual_photo AS
    FROM cleaned.individual i;
 
 
+-- ---------------------------------------------------------------------------------------
+-- Readable views (R5, R6): codes resolved to the literals DPS ships in its code tables, so
+-- analysts never join offense, place or code tables by hand. The app reads these.
+-- ---------------------------------------------------------------------------------------
+
+-- Every code label in one place, filled by transform_to_cleaned.py from TableCodes and the
+-- CCH code tables (TBL/COL/VAL). tbl/col are upper-cased because DPS mixes "Offense" and
+-- "OFFENSE". A table, not a view, so the lookups below are index hits.
+CREATE TABLE cleaned.code_label (
+    tbl text NOT NULL,
+    col text NOT NULL,
+    val_cod text NOT NULL,
+    label text,
+    CONSTRAINT code_label_pk PRIMARY KEY (tbl, col, val_cod)
+);
+
+-- Place names (US states, countries, provinces), one per code; filled by the transform.
+CREATE TABLE cleaned.place_label (
+    plc_cod text NOT NULL,
+    plc_txt text,
+    CONSTRAINT place_label_pk PRIMARY KEY (plc_cod)
+);
+
+-- R5: offense history with description, citation, status and jurisdiction.
+CREATE VIEW cleaned.offense_detail AS
+ SELECT o.offense_record_id, o.ind_idn, o.cdd_dte AS offense_date,
+    o.off_cod, ocs.len_txt AS offense_description, ocs.cit_txt AS citation,
+    o.ost_cod, ost.label AS status,
+    o.coo_cod, cat.label AS offense_category,
+    o.coj_cod, loc.label AS offense_location,
+    o.joo_cod, jur.plc_txt AS jurisdiction,
+    o.dis_flg, o.aov_nbr AS victim_age
+   FROM cleaned.offense o
+     LEFT JOIN LATERAL ( SELECT c.len_txt, c.cit_txt FROM cleaned.off_code_sor c
+          WHERE c.coo_cod = o.coo_cod AND c.coj_cod = o.coj_cod AND c.joo_cod = o.joo_cod
+            AND c.off_cod = o.off_cod AND c.ver_nbr = o.ver_nbr
+          ORDER BY c.off_code_record_id LIMIT 1) ocs ON true
+     LEFT JOIN cleaned.code_label ost ON ost.tbl = 'OFFENSE' AND ost.col = 'OST_COD' AND ost.val_cod = o.ost_cod
+     LEFT JOIN cleaned.code_label cat ON cat.tbl = 'OFFENSE' AND cat.col = 'COO_COD' AND cat.val_cod = o.coo_cod
+     LEFT JOIN cleaned.code_label loc ON loc.tbl = 'OFFENSE' AND loc.col = 'COJ_COD' AND loc.val_cod = o.coj_cod
+     LEFT JOIN cleaned.place_label jur ON jur.plc_cod = o.joo_cod;
+
+-- R5/R6: one row per person: physical description, birth date and risk level resolved.
+CREATE VIEW cleaned.person_detail AS
+ SELECT i.ind_idn, lpad(btrim(i.dps_nbr), 8, '0') AS dps_nbr,
+    p.sex_cod, sex.label AS sex, p.rac_cod, rac.label AS race, p.eth_cod, eth.label AS ethnicity,
+    p.hai_cod, hai.label AS hair, p.eye_cod, eye.label AS eyes,
+    CASE WHEN p.hgt_qty ~ '^[0-9]{3}$' THEN substr(p.hgt_qty, 1, 1) || chr(39) || substr(p.hgt_qty, 2) || chr(34)
+         ELSE p.hgt_qty END AS height,
+    p.wgt_qty AS weight_lbs,
+    ( SELECT min(b.dob_dte)::date FROM cleaned.birth_date b WHERE b.per_idn = p.per_idn AND b.typ_cod = 'B') AS birth_date,
+    s.rsk_cod, rsk.label AS risk_level
+   FROM cleaned.individual i
+     LEFT JOIN LATERAL ( SELECT pp.* FROM cleaned.person pp WHERE pp.ind_idn = i.ind_idn ORDER BY pp.per_idn LIMIT 1) p ON true
+     LEFT JOIN cleaned.individual_sor s ON s.ind_idn = i.ind_idn
+     LEFT JOIN cleaned.code_label sex ON sex.tbl = 'PERSON' AND sex.col = 'SEX_COD' AND sex.val_cod = p.sex_cod
+     LEFT JOIN cleaned.code_label rac ON rac.tbl = 'PERSON' AND rac.col = 'RAC_COD' AND rac.val_cod = p.rac_cod
+     LEFT JOIN cleaned.code_label eth ON eth.tbl = 'PERSON' AND eth.col = 'ETH_COD' AND eth.val_cod = p.eth_cod
+     LEFT JOIN cleaned.code_label hai ON hai.tbl = 'PERSON' AND hai.col = 'HAI_COD' AND hai.val_cod = p.hai_cod
+     LEFT JOIN cleaned.code_label eye ON eye.tbl = 'PERSON' AND eye.col = 'EYE_COD' AND eye.val_cod = p.eye_cod
+     LEFT JOIN cleaned.code_label rsk ON rsk.tbl = 'INDV' AND rsk.col = 'RSK_COD' AND rsk.val_cod = s.rsk_cod;
+
+-- R6: registration/verification events with the address status at that event. The export
+-- carries each person's latest event; refresh.py keeps earlier ones in history.event.
+CREATE VIEW cleaned.event_timeline AS
+ SELECT r.ind_idn, r.eventid, r.evt_dte AS event_date, r.evm_cod,
+    CASE r.evm_cod WHEN 'REG' THEN 'Registration' WHEN 'VER' THEN 'Verification'
+                   ELSE coalesce(evm.label, r.evm_cod) END AS event_type,
+    r.ori_txt AS agency_ori,
+    ae.pdv_cod, pdv.label AS address_status, ae.addressid
+   FROM cleaned.registration_event r
+     LEFT JOIN cleaned.code_label evm ON evm.tbl = 'REGISTRATIONEVENT' AND evm.col = 'EVM_COD' AND evm.val_cod = r.evm_cod
+     LEFT JOIN cleaned.address_event ae ON ae.eventid = r.eventid
+     LEFT JOIN cleaned.code_label pdv ON pdv.tbl = 'ADDRESSEVENT' AND pdv.col = 'PDV_COD' AND pdv.val_cod = ae.pdv_cod;
+
+-- R6: addresses with state and county names. The export carries each person's current
+-- address; refresh.py keeps earlier ones in history.address.
+CREATE VIEW cleaned.address_detail AS
+ SELECT a.ind_idn, a.addressid,
+    nullif(concat_ws(' ', nullif(btrim(a.snu_nbr), ''), nullif(btrim(a.sna_txt), ''),
+                     nullif(btrim(a.sud_cod), ''), nullif(btrim(a.sud_nbr), '')), '') AS street,
+    nullif(btrim(a.cty_txt), '') AS city, a.plc_cod AS state_cod, st.plc_txt AS state,
+    nullif(btrim(a.zip_txt), '') AS zip, a.cou_cod, cou.label AS county,
+    ( SELECT max(r.evt_dte) FROM cleaned.address_event ae JOIN cleaned.registration_event r ON r.eventid = ae.eventid
+       WHERE ae.addressid = a.addressid) AS last_event_date
+   FROM cleaned.address a
+     LEFT JOIN cleaned.place_label st ON st.plc_cod = a.plc_cod
+     LEFT JOIN cleaned.code_label cou ON cou.tbl = 'ADDRESS' AND cou.col = 'COU_TXT' AND cou.val_cod = a.cou_cod;
+
 --
 -- PostgreSQL database dump complete
 --

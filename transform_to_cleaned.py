@@ -199,6 +199,30 @@ WHERE EXISTS (SELECT 1 FROM cleaned_new.registration_event r WHERE r.eventid = e
        OR EXISTS (SELECT 1 FROM cleaned_new.occupation o WHERE o.occupationid = e."OccupationId"::text));"""),
 ]
 
+# Readable labels for the views in schema.sql (R5): every code DPS ships a literal for, from
+# TableCodes first, then the CCH tables (TBL/COL/VAL), active values first; and one name per
+# place code (US states first).
+LABELS_SQL = """
+INSERT INTO cleaned_new.code_label (tbl, col, val_cod, label)
+SELECT DISTINCT ON (x.tbl, x.col, x.val_cod) x.tbl, x.col, x.val_cod, x.label
+FROM (SELECT upper(tc.tbl_cod) AS tbl, upper(tc.col_cod) AS col, tc.val_cod, tc.val_txt AS label, 0 AS pri
+      FROM cleaned_new.table_codes tc
+      UNION ALL
+      SELECT upper(t.tbl_cod), upper(c.col_cod), v.val_cod, v.val_txt, CASE WHEN v.act_cod = 'A' THEN 1 ELSE 2 END
+      FROM cleaned_new.val v
+      JOIN cleaned_new.col c ON c.col_idn = v.col_idn
+      JOIN cleaned_new.tbl t ON t.tbl_idn = c.tbl_idn) x
+WHERE x.tbl IS NOT NULL AND x.col IS NOT NULL AND x.val_cod IS NOT NULL
+ORDER BY x.tbl, x.col, x.val_cod, x.pri;
+
+INSERT INTO cleaned_new.place_label (plc_cod, plc_txt)
+SELECT DISTINCT ON (p.plc_cod) p.plc_cod, p.plc_txt
+FROM cleaned_new.place_codes p
+WHERE p.plc_cod IS NOT NULL
+ORDER BY p.plc_cod, CASE p.plt_cod WHEN 'USS' THEN 0 WHEN 'UST' THEN 1 WHEN 'CAP' THEN 2
+                                   WHEN 'MEX' THEN 3 WHEN 'IND' THEN 4 ELSE 5 END;
+"""
+
 # Every cleaned table and the raw table it comes from, for the row-count report.
 TABLE_SOURCES = [
     ("individual", "INDV"), ("person", "PERSON"), ("name", "NAME"), ("birth_date", "BRTHDATE"),
@@ -263,7 +287,9 @@ def main():
     for source, sql in OPTIONAL_POPULATE:
         if source in sor_tables:
             run_sql(conn, sql, f"populating from sor.{source}")
-    run_sql(conn, "".join(f"ANALYZE cleaned_new.{t};\n" for t, _ in TABLE_SOURCES))
+    run_sql(conn, LABELS_SQL, "building code and place labels")
+    run_sql(conn, "".join(f"ANALYZE cleaned_new.{t};\n" for t, _ in TABLE_SOURCES)
+            + "ANALYZE cleaned_new.code_label;\nANALYZE cleaned_new.place_label;\n")
 
     # Raw vs cleaned row counts. A gap is either exact-duplicate dedup (offense,
     # off_code_sor) or rows left out because their parent row is missing.

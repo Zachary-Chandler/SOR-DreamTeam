@@ -6,7 +6,9 @@ The same pipeline as `SETUP.md`, without installing Postgres, `psql` or Python o
 | --- | --- | --- |
 | `db` | PostgreSQL 18, database `sor`. Creates the `cleaned` schema from `docs/database/schema.sql` the first time it starts. Data lives in the `pgdata` volume. | yes |
 | `api` | The FastAPI app (`api/`) on http://localhost:8000 | yes |
-| `pipeline` | Postgres 18 client + Python, for running the load/transform/removal scripts | no, use `docker compose run` |
+| `pipeline` | Postgres 18 client + Python (with numpy/opencv), for running the pipeline scripts | no, use `docker compose run` |
+| `scheduler` | Runs `refresh.py --watch /data --photo-check --embed` once a day (R2, `docs/REFRESH.md`) | no, `docker compose --profile scheduler up -d` |
+| `proxy` | Caddy: HTTPS on https://localhost:8443 and load balancing across API containers (`docs/SECURITY.md`) | no, `docker compose --profile https up -d` |
 
 ## First time
 
@@ -20,13 +22,16 @@ The same pipeline as `SETUP.md`, without installing Postgres, `psql` or Python o
    docker compose run --rm pipeline python3 load_registry_pg.py /data/20261007_DATA-CURRENT.zip
    docker compose run --rm pipeline python3 transform_to_cleaned.py
    docker compose run --rm pipeline python3 apply_removals.py --reapply
+   docker compose run --rm pipeline python3 check_photo_links.py      # flags broken DPS photo links
    ```
    You don't pass a connection string. The `pipeline` container points the scripts at `db` with the standard `PG*` variables.
 4. Open http://localhost:8000 for the dashboard or http://localhost:8000/docs for the API.
 
+Face matching needs the models once: `docker compose run --rm pipeline python3 models/download_models.py`, then `docker compose run --rm pipeline python3 embed_faces.py` to index the DPS photos. Create users with `docker compose run --rm pipeline python3 manage_users.py add NAME --role admin`.
+
 ## Every refresh
 
-Put the new zip in `data/` and run step 3 again.
+Put the new zip in `data/` and run `docker compose run --rm pipeline python3 refresh.py --watch /data --photo-check --embed`. That loads, cleans, reapplies removals and records what changed. Or start the `scheduler` service and it does this on its own whenever a new zip appears.
 
 ## Removal notices
 
@@ -60,7 +65,10 @@ You can override any of these in a `.env` file at the repo root (gitignored). Co
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` | Only takes effect on a fresh volume (`down -v`) |
 | `DB_PORT` | `5433` | Host port for Postgres. Not 5432, so it doesn't clash with a Homebrew install. |
 | `API_PORT` | `8000` | |
-| `API_KEY` | empty (no key required) | Set it for anything shared |
+| `API_KEY` | empty | Optional shared admin key; prefer per-person users (`manage_users.py`) |
+| `API_WORKERS` | `4` | API worker processes |
+| `FACE_REVIEW_THRESHOLD` | `0.50` | Scores at or above this go to a reviewer |
+| `HTTPS_PORT` / `SITE_ADDRESS` | `8443` / `localhost` | For the `https` profile |
 
 Both ports bind to `127.0.0.1` only. The default password is fine for local use and nothing else.
 

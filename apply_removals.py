@@ -194,8 +194,29 @@ def ledger_exists(conn):
     return run_sql(conn, "SELECT to_regclass('removals.removed_individual') IS NOT NULL;").strip() == "t"
 
 
-def build_apply_sql(schemas, dry_run):
+# Per-person tables outside the rebuilt schemas, keyed on the 8-digit dps_nbr: photo-link results,
+# face embeddings and match candidates, data users entered, address/event history and the
+# refresh fingerprint. Cleared too.
+SIDE_TABLES = ["photo_check.result", "facematch.face", "facematch.candidate", "user_data.entry",
+               "history.address", "history.event", "ops.person_hash"]
+SIDE_SQL = """
+DO $$
+DECLARE t text; n bigint;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[@TABLES@] LOOP
+    CONTINUE WHEN to_regclass(t) IS NULL;
+    EXECUTE format('DELETE FROM %s WHERE dps_nbr IN (SELECT dps_nbr FROM removals.removed_individual)', t);
+    GET DIAGNOSTICS n = ROW_COUNT;
+    INSERT INTO _rm_log VALUES (split_part(t, '.', 1), split_part(t, '.', 2), n);
+  END LOOP;
+END $$;
+""".replace("@TABLES@", ", ".join(f"'{t}'" for t in SIDE_TABLES))
+
+
+def build_apply_sql(schemas, dry_run, side_tables=False):
     parts = ["BEGIN;", "CREATE TEMP TABLE _rm_log (schema_name text, table_name text, rows_deleted bigint) ON COMMIT DROP;"]
+    if side_tables:
+        parts.append(SIDE_SQL)
     for sch in schemas:
         sql = DELETE_SQL
         for token, value in dict(SCHEMA_CONFIG[sch], SCH=sch).items():
@@ -212,7 +233,8 @@ def apply_ledger(conn, schemas, dry_run=False, extra_sql=""):
     schemas = existing_schemas(conn, schemas)
     if not schemas:
         return []
-    sql = build_apply_sql(schemas, dry_run)
+    # Not for the transform's cleaned_new staging call: the live side tables are cleared with `cleaned`.
+    sql = build_apply_sql(schemas, dry_run, side_tables="cleaned" in schemas)
     if extra_sql:  # runs inside the same transaction, before the deletes
         sql = sql.replace("BEGIN;", "BEGIN;\n" + extra_sql, 1)
     out = run_sql(conn, sql, "applying removals")
@@ -403,6 +425,16 @@ def db_status(conn):
                                                "coalesce((SELECT max(applied_at)::text FROM removals.notice), '');")
                                  .strip().split("|"))
         st["ledger"] = {"people": int(people), "notices": int(notices), "last_notice_applied_at": last or None}
+    st["photo_check"] = None
+    if run_sql(conn, "SELECT to_regclass('photo_check.run') IS NOT NULL;").strip() == "t":
+        row = run_sql(conn, "SELECT coalesce((SELECT started_at::timestamp(0)::text || ' (' || outcome || ')' "
+                            "FROM photo_check.run ORDER BY run_id DESC LIMIT 1), ''), "
+                            "(SELECT count(*) FROM photo_check.result WHERE status <> 'ok');").strip()
+        last, _, flagged = row.partition("|")
+        st["photo_check"] = {"last_run": last or None, "flagged": int(flagged or 0)}
+        if st["photo_check"]["flagged"]:
+            st["warnings"].append(f"{flagged} record(s) have a photo link that does not resolve; "
+                                  f"see python3 check_photo_links.py --report")
     if st["staging_schemas"]:
         st["warnings"].append(f"staging schema(s) {', '.join(st['staging_schemas'])} exist: a refresh is running, or a "
                               f"failed one left them behind. Removals still apply to sor/cleaned; after any refresh, "
@@ -430,9 +462,27 @@ def format_status(st):
     if st["ledger"]:
         lg = st["ledger"]
         lines.append(f"ledger: {lg['people']} people from {lg['notices']} notices, last applied {lg['last_notice_applied_at']}")
+    if st.get("photo_check"):
+        pc = st["photo_check"]
+        lines.append(f"photo links: last check {pc['last_run']}, {pc['flagged']} flagged")
     lines += [f"WARNING {w}" for w in st["warnings"]]
     lines.append(st["message"])
     return "\n".join(lines)
+
+
+def log_notice(conn, result):
+    """Record the notice in the run log (R10) and audit log (R11). Never fails the removal itself."""
+    try:
+        import ops_log  # imports this module; imported here to avoid a cycle
+        run_id = ops_log.start(conn, "removal_notice", source=result["notice_hash"][:12])
+        outcome = "ok" if result["outcome"] == "ok" else "warning"
+        ops_log.finish(conn, run_id, outcome,
+                       f"{result['records_in_notice']} people in notice, {result['present_before']} were present, "
+                       f"{result['total_rows_deleted']} rows deleted", result)
+        ops_log.audit(conn, "apply_removals.py", "removal_notice", target=result["notice_hash"][:12],
+                      outcome=outcome, detail={k: result[k] for k in ("records_in_notice", "total_rows_deleted", "missed")})
+    except DbError as e:
+        print(f"WARNING removal done, but logging it to ops.run failed: {e}", file=sys.stderr)
 
 
 def parse_args(argv):
@@ -466,6 +516,8 @@ def main(argv=None):
         with (sys.stdin.buffer if notice == "-" else open(notice, "rb")) as f:
             raw = f.read()
         result = process_notice(raw, conn, ns.dry_run, ns.max_n)
+        if not ns.dry_run:
+            log_notice(conn, result)
         return EXIT_PARTIAL if result["outcome"] == "partial" else EXIT_OK
     except Refusal as e:
         print(f"refused: {e}", file=sys.stderr)
