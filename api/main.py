@@ -2,8 +2,6 @@
 
 Run: uvicorn api.main:app --reload            (see api/README.md)
 
-Face matching (photo/license/CCTV matching, review queue) lives on the face-detection branch.
-
 Routers:
     api/registry.py   search, detail, offenses, user entries          F3 F4 R1 R4 R5 R6 R12
     api/admin.py      /api/me, health dashboard, audit log            R10 R11

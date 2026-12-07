@@ -4,8 +4,6 @@ A FastAPI app that reads the `cleaned` registry data and serves a dashboard to s
 
 It does **not** load the registry. Load the data first with `SETUP.md` or `DOCKER.md`.
 
-Face matching (the `/api/match`, review queue and CCTV alert endpoints) is on the `face-detection` branch, not here.
-
 ## Start it
 
 From the repo root:
