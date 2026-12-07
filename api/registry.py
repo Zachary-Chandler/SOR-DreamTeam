@@ -145,7 +145,7 @@ def individual(ind_idn: str, user: User = Depends(require("analyst"))):
         SELECT eventid, event_date, event_type, agency_ori, address_status, true AS current
         FROM cleaned.event_timeline WHERE ind_idn = %s
     """, (ind_idn,))
-    past_addr, entries, face = [], [], None
+    past_addr, entries = [], []
     if exists("history.address"):
         past_addr = fetch_all("""
             SELECT street, city, state, zip, county, first_seen, last_seen FROM history.address
@@ -165,14 +165,12 @@ def individual(ind_idn: str, user: User = Depends(require("analyst"))):
             SELECT entry_id, entry_type, body, created_by, created_at FROM user_data.entry
             WHERE dps_nbr = %s ORDER BY created_at DESC LIMIT 100
         """, (dps,), pool=rw)
-    if exists("facematch.face"):
-        face = fetch_one("SELECT status, detail, embedded_at FROM facematch.face WHERE dps_nbr = %s", (dps,), pool=rw)
     audit.log(user, "view", ind_idn)
     return {"individual_id": ind_idn, "dps_nbr": dps, "names": names, "person": person,
             "photo_url": photo["photo_url"] if photo else None,
             "photo_check": photo_check(dps) if photo else None,
             "addresses": {"current": current_addr, "previous": past_addr},
-            "events": events, "entries": entries, "face": face}
+            "events": events, "entries": entries}
 
 
 @router.get("/individuals/{ind_idn}/offenses")

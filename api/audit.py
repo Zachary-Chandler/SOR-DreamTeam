@@ -1,5 +1,5 @@
-"""Append-only audit log (R11): every search, view, match request, match error, review
-decision, entry and admin action, with who did it and when. Table audit.event."""
+"""Append-only audit log (R11): every search, record view, entry, denied request
+and admin action, with who did it and when. Table audit.event."""
 import json
 import logging
 

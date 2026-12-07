@@ -53,12 +53,8 @@ EOF
     echo "see they stay gone after a full refresh, because the removal ledger is re-applied."
     ;;
   dryrun)
-    echo "==> Starting Postgres (project sor-demo)"
-    dc up -d --build db
-    echo "==> Face models (about 40 MB from GitHub, once; skipped if already in models/)"
-    dc run --rm pipeline python3 models/download_models.py || echo "    no models: the face steps will be skipped"
-    echo "==> Starting the API"
-    dc up -d --build api
+    echo "==> Starting Postgres and the API (project sor-demo)"
+    dc up -d --build db api
     echo "==> Dry run: every pipeline step, checked (see demo/DRY_RUN.md)"
     dc run --rm -e API_KEY="${API_KEY:-}" pipeline \
       python3 demo/dry_run.py --api http://api:8000 --data-dir /data/demo

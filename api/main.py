@@ -2,9 +2,10 @@
 
 Run: uvicorn api.main:app --reload            (see api/README.md)
 
+Face matching (photo/license/CCTV matching, review queue) lives on the face-detection branch.
+
 Routers:
     api/registry.py   search, detail, offenses, user entries          F3 F4 R1 R4 R5 R6 R12
-    api/matching.py   face match, review queue, CCTV alerts           F5-F10 R7 R8 R9
     api/admin.py      /api/me, health dashboard, audit log            R10 R11
 
 Registry data is read through a read-only connection. Writes go only to the app schemas
@@ -20,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from . import admin, matching, registry
+from . import admin, registry
 from .db import close_pools, open_pools
 
 CORS_ORIGINS = [v.strip() for v in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if v.strip()]
@@ -58,7 +59,6 @@ def health():
 
 
 app.include_router(registry.router)
-app.include_router(matching.router)
 app.include_router(admin.router)
 
 

@@ -1,4 +1,4 @@
-# Local stack: Postgres 18 + the read-only API, plus a `pipeline` container for the
+# Local stack: Postgres 18 + the API, plus a `pipeline` container for the
 # load/transform/removal scripts. See DOCKER.md.
 #
 #   docker compose up -d                       # db + api (http://localhost:8000)
@@ -35,10 +35,6 @@ services:
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
       API_WORKERS: ${API_WORKERS:-4}
-      FACE_MODEL_DIR: /app/models
-      FACE_REVIEW_THRESHOLD: ${FACE_REVIEW_THRESHOLD:-0.50}
-    volumes:
-      - ./models:/app/models:ro
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -78,8 +74,9 @@ services:
       db:
         condition: service_healthy
 
-  # R2: picks up a new DPS zip dropped into ./data once a day; does nothing if it was already loaded.
-  # docker compose --profile scheduler up -d
+  # Once a day: run_daily.sh downloads a new export from DPS, loads it (refresh.py; does nothing
+  # if already loaded), then checks Gmail for DPS removal emails and applies them. Logins come
+  # from .env. One loop, so two loads never overlap.  docker compose --profile scheduler up -d
   scheduler:
     build:
       context: .
@@ -91,11 +88,10 @@ services:
       PGDATABASE: sor
       PGUSER: ${POSTGRES_USER:-postgres}
       PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      FACE_MODEL_DIR: /app/models
     volumes:
       - .:/app
       - ./data:/data
-    command: ["python3", "refresh.py", "--watch", "/data", "--photo-check", "--embed", "--loop", "24"]
+    command: ["sh", "-c", "while true; do sh run_daily.sh; echo 'next run in 24 h'; sleep 86400; done"]
     depends_on:
       db:
         condition: service_healthy

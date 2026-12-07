@@ -1,75 +1,101 @@
 # Running with Docker
 
-The same pipeline as `SETUP.md`, without installing Postgres, `psql` or Python on your machine. You only need [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+This is the same pipeline as `SETUP.md`, but you don't install Postgres, `psql` or Python yourself. You only need [Docker Desktop](https://www.docker.com/products/docker-desktop/), and it has to be running.
 
-| Service | What it is | Started by `up`? |
+Just want to try it on fake data? Run `./demo/run_demo.sh` instead (see `demo/README.md`).
+
+## What runs
+
+| Service | What it is | How to start it |
 | --- | --- | --- |
-| `db` | PostgreSQL 18, database `sor`. Creates the `cleaned` schema from `docs/database/schema.sql` the first time it starts. Data lives in the `pgdata` volume. | yes |
-| `api` | The FastAPI app (`api/`) on http://localhost:8000 | yes |
-| `pipeline` | Postgres 18 client + Python (with numpy/opencv), for running the pipeline scripts | no, use `docker compose run` |
-| `scheduler` | Runs `refresh.py --watch /data --photo-check --embed` once a day (R2, `docs/REFRESH.md`) | no, `docker compose --profile scheduler up -d` |
-| `proxy` | Caddy: HTTPS on https://localhost:8443 and load balancing across API containers (`docs/SECURITY.md`) | no, `docker compose --profile https up -d` |
+| `db` | PostgreSQL 18 with a database called `sor`. Your data is kept in a Docker volume called `pgdata`, so it survives restarts. | `docker compose up -d` |
+| `api` | The API and dashboard (`api/`) on http://localhost:8000 | `docker compose up -d` |
+| `pipeline` | A container with `psql` and Python, for running the scripts | `docker compose run --rm pipeline ...` (one command at a time) |
+| `scheduler` | Optional. Runs `run_daily.sh` once a day: downloads a new export from DPS, loads it, and applies new DPS removal emails from Gmail (`docs/REFRESH.md`). Needs the logins in `.env`. | `docker compose --profile scheduler up -d` |
+| `proxy` | Optional. Caddy, for HTTPS on https://localhost:8443 (`docs/SECURITY.md`) | `docker compose --profile https up -d` |
+
+The repo's `data/` folder is shared with the containers as `/data`. It's gitignored, so files you put there are never committed.
 
 ## First time
 
-1. Download the export from https://sor.dps.texas.gov and put the zip in `data/` (gitignored). Leave it zipped.
-2. Start the database and API:
+1. Download the export from https://sor.dps.texas.gov and put the zip in `data/`. Don't unzip it.
+   Or put your DPS login in `.env` (see `docs/REFRESH.md`) and run `docker compose run --rm pipeline python3 download_registry.py` to download it.
+2. Start the database and the API:
    ```
    docker compose up -d
    ```
-3. Load and clean the data (the same three steps as `SETUP.md`):
+3. Load, clean and re-apply removals in one go:
+   ```
+   docker compose run --rm pipeline python3 refresh.py --watch /data
+   ```
+   Or run the steps one at a time:
    ```
    docker compose run --rm pipeline python3 load_registry_pg.py /data/20261007_DATA-CURRENT.zip
    docker compose run --rm pipeline python3 transform_to_cleaned.py
    docker compose run --rm pipeline python3 apply_removals.py --reapply
-   docker compose run --rm pipeline python3 check_photo_links.py      # flags broken DPS photo links
+   docker compose run --rm pipeline python3 check_photo_links.py      # optional: flags broken DPS photo links
    ```
-   You don't pass a connection string. The `pipeline` container points the scripts at `db` with the standard `PG*` variables.
-4. Open http://localhost:8000 for the dashboard or http://localhost:8000/docs for the API.
-
-Face matching needs the models once: `docker compose run --rm pipeline python3 models/download_models.py`, then `docker compose run --rm pipeline python3 embed_faces.py` to index the DPS photos. Create users with `docker compose run --rm pipeline python3 manage_users.py add NAME --role admin`.
+   You don't need to give a database address. The `pipeline` container already points the scripts at `db`.
+4. Create a user for yourself. It prints your API key once, so save it:
+   ```
+   docker compose run --rm pipeline python3 manage_users.py add yourname --role admin
+   ```
+5. Open http://localhost:8000 for the dashboard and paste your key in the box at the top. The API docs are at http://localhost:8000/docs.
 
 ## Every refresh
 
-Put the new zip in `data/` and run `docker compose run --rm pipeline python3 refresh.py --watch /data --photo-check --embed`. That loads, cleans, reapplies removals and records what changed. Or start the `scheduler` service and it does this on its own whenever a new zip appears.
+Put the new zip in `data/` and run the same command again:
 
-## Removal notices
-
-Download the DPS email from Gmail (⋮ → Download message) and copy the `.eml` into `data/` (gitignored, along with `*.eml`). Then:
 ```
-docker compose run --rm pipeline python3 apply_removals.py --status                        # optional: is the database ready?
+docker compose run --rm pipeline python3 refresh.py --watch /data
+```
+
+It loads the newest zip, cleans it, re-applies removals and records what changed. If that zip was already loaded, it does nothing. Add `--photo-check` to also check DPS photo links. The first check visits about 100,000 links on the DPS site, so read `docs/database/PHOTOS.md` first.
+
+To have this happen by itself, put your DPS login and Gmail app password in `.env` (copy the lines from `api/.env.example`; how-to in `docs/REFRESH.md` and `docs/database/REMOVALS.md`), then start the scheduler: `docker compose --profile scheduler up -d`. Once a day it downloads a new export if there is one, loads it, and applies any new DPS removal emails. See what it did with `docker compose logs scheduler`.
+
+## When a DPS removal email arrives
+
+If the scheduler is running with your Gmail app password set, it does this for you once a day. To check right away: `docker compose run --rm pipeline python3 fetch_removal_emails.py`. By hand:
+
+In Gmail, open the email and click ⋮ → **Download message**. Copy the `.eml` file into `data/` (gitignored, and `.eml` files are also blocked by `.gitignore`). Then:
+
+```
 docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml --dry-run      # optional: preview, changes nothing
 docker compose run --rm pipeline python3 apply_removals.py /data/notice.eml                # remove them
 rm data/notice.eml
 ```
-One run checks the database, parses the email, reports who from it is in the database, removes them, and confirms they're gone (exit code `3` and their DPS numbers if anyone is left). Details and exit codes: the removal section of `SETUP.md`.
+
+The script checks the database, reads the email, reports who from it is in the database, removes them, and confirms they're gone. If anyone is left, it lists their DPS numbers and exits with code `3`. More detail and all exit codes: the removal section of `SETUP.md`.
 
 ## Handy commands
 
 ```
 docker compose exec db psql -U postgres sor                 # SQL shell
-psql postgresql://postgres:postgres@localhost:5433/sor      # same, from your own psql (port 5433)
-docker compose run --rm pipeline python3 -m unittest discover tests
+psql postgresql://postgres:postgres@localhost:5433/sor      # same thing, from your own psql (port 5433)
 docker compose run --rm pipeline python3 apply_removals.py --status   # database health check
-docker compose logs -f api
-docker compose down                                         # stop, keep data
-docker compose down -v                                      # stop and DELETE the database volume
+docker compose run --rm pipeline python3 -m unittest discover tests  # unit tests
+docker compose logs -f api                                  # API logs
+docker compose down                                         # stop, keep your data
+docker compose down -v                                      # stop and DELETE the database
 ```
 
 ## Settings
 
-You can override any of these in a `.env` file at the repo root (gitignored). Compose reads the file automatically.
+You can change these in a `.env` file in the repo root (it's gitignored). Docker Compose reads it automatically.
 
-| Variable | Default | |
+| Variable | Default | Notes |
 | --- | --- | --- |
-| `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` | Only takes effect on a fresh volume (`down -v`) |
-| `DB_PORT` | `5433` | Host port for Postgres. Not 5432, so it doesn't clash with a Homebrew install. |
-| `API_PORT` | `8000` | |
-| `API_KEY` | empty | Optional shared admin key; prefer per-person users (`manage_users.py`) |
-| `API_WORKERS` | `4` | API worker processes |
-| `FACE_REVIEW_THRESHOLD` | `0.50` | Scores at or above this go to a reviewer |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` | `postgres` / `postgres` | Only used when the database is first created. To change them later you have to delete the database (`down -v`). |
+| `DB_PORT` | `5433` | Port for Postgres on your machine. It's not 5432, so it won't clash with a Homebrew Postgres. |
+| `API_PORT` | `8000` | Port for the API and dashboard |
+| `API_KEY` | empty | Optional shared admin key. It's better to give each person their own user (`manage_users.py`). |
+| `API_WORKERS` | `4` | Number of API worker processes |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Other websites allowed to call the API from a browser |
 | `HTTPS_PORT` / `SITE_ADDRESS` | `8443` / `localhost` | For the `https` profile |
+| `SOR_USERNAME`, `SOR_PASSWORD`, `SOR_CONTACT_*` | empty | DPS website login for `download_registry.py` (`docs/REFRESH.md`) |
+| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | empty | Gmail for `fetch_removal_emails.py` (`docs/database/REMOVALS.md`) |
 
-Both ports bind to `127.0.0.1` only. The default password is fine for local use and nothing else.
+The ports only listen on your own machine (`127.0.0.1`). The default password is fine for local use only.
 
-Note: if your `.env` still has `DATABASE_URL=postgresql://localhost/sor` from the non-Docker setup, that's fine. Compose sets `DATABASE_URL` for the `api` container itself.
+If your `.env` also has `DATABASE_URL=postgresql://localhost/sor` from the non-Docker setup, that's fine. Docker Compose sets the API container's database address itself.

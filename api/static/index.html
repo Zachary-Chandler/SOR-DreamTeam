@@ -73,9 +73,6 @@ a{color:#a4c5ff}
 </header>
 <nav id="tabs">
   <button data-tab="search" class="active">Search</button>
-  <button data-tab="match" data-role="analyst">Face match</button>
-  <button data-tab="review" data-role="reviewer">Review queue <span id="reviewCount" class="pill hidden"></span></button>
-  <button data-tab="alerts" data-role="analyst">CCTV alerts <span id="alertCount" class="pill warn hidden"></span></button>
   <button data-tab="admin" data-role="admin">Admin</button>
 </nav>
 <main>
@@ -130,43 +127,6 @@ a{color:#a4c5ff}
     </section>
   </section>
 
-  <!-- FACE MATCH (F6, F8, R7) -->
-  <section id="tab-match" class="hidden">
-    <h1>Face match</h1>
-    <p>Submit a photo, or a photo of a driver's license (the portrait is found on the card). You get the closest registrants with a score. <strong>A score is not an identification:</strong> candidates at or above the threshold go to a trained reviewer, and only a confirmed one counts.</p>
-    <section class="panel">
-      <form id="matchForm" class="row">
-        <input id="matchFile" type="file" accept="image/*" required aria-label="Image">
-        <select id="matchSource" aria-label="Image type"><option value="photo">Photo</option><option value="license">Driver's license</option></select>
-        <input id="matchNote" class="grow" maxlength="1000" placeholder="Note (case number, where it came from)">
-        <button id="matchButton" type="submit">Find matches</button>
-      </form>
-      <div id="matchStatus" class="notice"></div>
-      <div id="matchResult" class="hidden">
-        <div class="detailtop" style="margin-top:12px">
-          <img id="matchPreview" class="photo" alt="Submitted image">
-          <div><div id="matchSummary" class="grid"></div>
-            <div class="tablewrap" style="margin-top:12px"><table>
-              <thead><tr><th>#</th><th>Registrant</th><th>DPS #</th><th>Score</th><th>Status</th></tr></thead><tbody id="matchCandidates"></tbody></table></div></div>
-        </div>
-      </div>
-    </section>
-  </section>
-
-  <!-- REVIEW (F9, R8) -->
-  <section id="tab-review" class="hidden">
-    <h1>Review queue</h1>
-    <p>Every automated match at or above the threshold waits here until a trained reviewer confirms or rejects it. Compare the submitted image with the registrant's photo. Your decision and your name are logged. You can't review your own submissions.</p>
-    <section class="panel"><div class="row" style="justify-content:space-between"><span id="reviewLabel" class="pill">Loading…</span><button id="reviewRefresh" class="secondary">Refresh</button></div><div id="reviewList"></div></section>
-  </section>
-
-  <!-- ALERTS (F10, R9) -->
-  <section id="tab-alerts" class="hidden">
-    <h1>CCTV alerts</h1>
-    <p>Faces from the CCTV client that scored at or above the threshold. <strong>Pending</strong> alerts are possible matches waiting for a reviewer; <strong>confirmed</strong> ones were confirmed by a reviewer. Updates every 10 seconds.</p>
-    <section class="panel"><div id="alertList"><div class="empty">No alerts yet.</div></div></section>
-  </section>
-
   <!-- ADMIN (R10, R11) -->
   <section id="tab-admin" class="hidden">
     <h1>Admin</h1>
@@ -179,12 +139,12 @@ a{color:#a4c5ff}
     </section>
     <section class="panel">
       <h2>Audit trail</h2>
-      <p>Everything that happened in a time range: searches, record views, match requests and errors, reviewer decisions and who made them, entries, pipeline runs.</p>
+      <p>Everything that happened in a time range: searches, record views, entries, denied requests and pipeline runs.</p>
       <form id="auditForm" class="row">
         <label>From <input id="auditStart" type="datetime-local"></label>
         <label>To <input id="auditEnd" type="datetime-local"></label>
         <input id="auditActor" placeholder="User (optional)" maxlength="100">
-        <select id="auditAction" aria-label="Action"><option value="">All actions</option><option>search</option><option>view</option><option>match_request</option><option>match_error</option><option>review</option><option>entry_add</option><option>view_image</option><option>auth</option><option>refresh</option><option>removal_notice</option><option>audit_export</option></select>
+        <select id="auditAction" aria-label="Action"><option value="">All actions</option><option>search</option><option>view</option><option>entry_add</option><option>auth</option><option>refresh</option><option>removal_notice</option><option>audit_export</option></select>
         <button type="submit">Show</button><button id="auditCsv" type="button" class="secondary">Download CSV</button>
       </form>
       <div class="meta"><span id="auditLabel"></span></div>
@@ -199,7 +159,6 @@ const $ = id => document.getElementById(id);
 const PAGE = 20;
 const ROLES = {analyst: 1, reviewer: 2, admin: 3};
 let me = null, offset = 0, hasMore = false, activeId = null, offOffset = 0, offHasMore = false, requestId = 0;
-let lastAlert = 0, alertTimer = null;
 
 // ---------- helpers ----------
 const txt = v => v === null || v === undefined || v === '' ? '—' : String(v);
@@ -223,19 +182,6 @@ async function api(path, opts = {}) {
   if (!r.ok) { let d = ''; try { d = (await r.json()).detail || ''; } catch {} throw Error(`HTTP ${r.status}${d ? ' · ' + (typeof d === 'string' ? d : JSON.stringify(d)) : ''}`); }
   return r.json();
 }
-async function imageUrl(path) {  // images behind the API key: fetch with the header, show as a blob
-  const r = await fetch(path, {headers: headers()});
-  if (!r.ok) throw Error('HTTP ' + r.status);
-  return URL.createObjectURL(await r.blob());
-}
-function scoreCell(s, threshold) {
-  return el('div', {}, el('strong', {text: s.toFixed(2)}), el('div', {class: 'bar'}, el('i', {style: `width:${Math.max(0, Math.min(1, s)) * 100}%;${s >= threshold ? 'background:#e0a050' : ''}`})));
-}
-function statusPill(s) {
-  const map = {pending: ['warn', 'Needs review'], confirmed: ['ok', 'Confirmed'], rejected: ['bad', 'Rejected'], below_threshold: ['', 'Below threshold']};
-  const [cls, label] = map[s] || ['', s];
-  return el('span', {class: 'pill ' + cls, text: label});
-}
 
 // ---------- who am I, tabs ----------
 async function whoami() {
@@ -250,14 +196,10 @@ async function whoami() {
     $('userBadge').className = 'pill bad';
   }
   for (const b of document.querySelectorAll('nav button[data-role]')) b.classList.toggle('hidden', !me || ROLES[me.role] < ROLES[b.dataset.role]);
-  if (me && ROLES[me.role] >= 2) refreshReviewCount();
-  if (me) startAlerts();
 }
 function showTab(name) {
   for (const b of document.querySelectorAll('nav button')) b.classList.toggle('active', b.dataset.tab === name);
   for (const s of document.querySelectorAll('main > section')) s.classList.toggle('hidden', s.id !== 'tab-' + name);
-  if (name === 'review') loadReview();
-  if (name === 'alerts') { $('alertCount').classList.add('hidden'); loadAlerts(true); }
   if (name === 'admin') { loadHealth(); loadAudit(); }
 }
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
@@ -309,8 +251,7 @@ async function openDetail(id) {
     if (d.photo_url) { $('detailPhoto').src = d.photo_url; $('photoCard').classList.remove('hidden'); }
     [['DPS number', d.dps_nbr], ['Sex', p.sex], ['Race', p.race], ['Ethnicity', p.ethnicity], ['Height', p.height],
      ['Weight', p.weight_lbs ? p.weight_lbs + ' lb' : null], ['Hair', p.hair], ['Eyes', p.eyes], ['Birth date', p.birth_date],
-     ['Risk level', p.risk_level], ['Offense records', x.total_offense_records],
-     ['Face search', d.face ? (d.face.status === 'ok' ? 'Indexed' : d.face.status.replace('_', ' ')) : 'Not indexed']]
+     ['Risk level', p.risk_level], ['Offense records', x.total_offense_records]]
       .forEach(([k, v]) => $('detailGrid').append(stat(k, v)));
     for (const n of d.names.slice(1)) $('aliases').append(el('span', {class: 'pill', text: n.nam_txt || [n.fna_txt, n.lna_txt].filter(Boolean).join(' ')}));
     $('aliasWrap').classList.toggle('hidden', d.names.length < 2);
@@ -355,109 +296,17 @@ $('entryForm').addEventListener('submit', async e => {
   } catch (err) { alert('Could not add entry: ' + err.message); }
 });
 
-// ---------- face match ----------
-$('matchFile').addEventListener('change', () => { const f = $('matchFile').files[0]; if (f) $('matchPreview').src = URL.createObjectURL(f); });
-$('matchForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const f = $('matchFile').files[0]; if (!f) return;
-  const fd = new FormData(); fd.append('image', f); fd.append('source', $('matchSource').value); fd.append('note', $('matchNote').value);
-  $('matchButton').disabled = true; $('matchStatus').textContent = 'Matching…';
-  try {
-    const d = await api('/api/match', {method: 'POST', body: fd});
-    $('matchResult').classList.remove('hidden');
-    const label = {candidates: 'Possible matches found, sent for review', no_candidates: 'No registrant above the threshold', no_face: 'No face found in the image'}[d.status] || d.status;
-    $('matchStatus').textContent = label;
-    $('matchSummary').replaceChildren(stat('Request', '#' + d.request_id), stat('Faces found', d.faces_found), stat('Threshold', d.threshold.toFixed(2)), stat('Time', d.latency_ms + ' ms'));
-    const tb = $('matchCandidates'); tb.replaceChildren();
-    for (const c of d.candidates) {
-      const link = c.ind_idn ? el('a', {href: '#', text: c.name || c.dps_nbr, onclick: ev => { ev.preventDefault(); openDetail(c.ind_idn); }}) : txt(c.name);
-      tb.append(row([c.rank, link, c.dps_nbr, scoreCell(c.score, d.threshold), statusPill(c.review_status)]));
-    }
-    if (!d.candidates.length) emptyRow(tb, 5, 'No faces in the index to compare with.');
-    if (me && ROLES[me.role] >= 2) refreshReviewCount();
-  } catch (err) { $('matchStatus').textContent = 'Match failed: ' + err.message; }
-  finally { $('matchButton').disabled = false; }
-});
-
-// ---------- review ----------
-async function refreshReviewCount() {
-  try { const d = await api('/api/review/queue?limit=200'); $('reviewCount').textContent = d.items.length; $('reviewCount').classList.toggle('hidden', !d.items.length); } catch {}
-}
-function photoBox(src, label) {
-  if (!src) return el('div', {class: 'noimg', text: label});
-  const img = el('img', {alt: label, referrerpolicy: 'no-referrer'}); img.src = src;
-  img.onerror = () => img.replaceWith(el('div', {class: 'noimg', text: label + ' (could not load)'}));
-  return img;
-}
-async function loadReview() {
-  const list = $('reviewList'); list.replaceChildren();
-  try {
-    const d = await api('/api/review/queue');
-    $('reviewLabel').textContent = `${d.items.length} waiting · threshold ${d.threshold.toFixed(2)}`;
-    $('reviewCount').textContent = d.items.length; $('reviewCount').classList.toggle('hidden', !d.items.length);
-    if (!d.items.length) list.append(el('div', {class: 'empty', text: 'Nothing to review.'}));
-    for (const c of d.items) {
-      const submitted = el('div', {class: 'noimg', text: 'Loading image…'});
-      imageUrl(`/api/match/${c.request_id}/image`).then(u => submitted.replaceWith(photoBox(u, 'Submitted'))).catch(() => submitted.textContent = 'Image unavailable');
-      const note = el('input', {placeholder: 'Reason (optional)', maxlength: 1000, style: 'width:100%;margin:8px 0'});
-      const decide = async decision => {
-        try { await api(`/api/review/${c.candidate_id}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({decision, note: note.value || null})}); loadReview(); }
-        catch (err) { alert('Could not record decision: ' + err.message); }
-      };
-      list.append(el('div', {class: 'card'},
-        el('div', {}, el('small', {text: `Submitted (${c.source}${c.camera ? ' · ' + c.camera : ''})`}), submitted),
-        el('div', {}, el('small', {text: 'Registrant photo'}), photoBox(c.photo_url, 'No registrant photo on file')),
-        el('div', {},
-          el('div', {class: 'score', text: c.score.toFixed(2)}), el('div', {class: 'bar'}, el('i', {style: `width:${c.score * 100}%`})),
-          el('h3', {}, c.ind_idn ? el('a', {href: '#', text: c.name || c.dps_nbr, onclick: ev => { ev.preventDefault(); openDetail(c.ind_idn); }}) : txt(c.name)),
-          el('p', {text: `DPS ${c.dps_nbr} · request #${c.request_id} by ${c.submitted_by} · ${when(c.at)}${c.note ? ' · ' + c.note : ''}`}),
-          note, el('div', {class: 'row'}, el('button', {class: 'ok', text: 'Confirm match', onclick: () => decide('confirm')}),
-                                        el('button', {class: 'bad', text: 'Reject', onclick: () => decide('reject')})))));
-    }
-  } catch (e) { list.append(el('div', {class: 'empty', text: 'Could not load the queue: ' + e.message})); }
-}
-$('reviewRefresh').onclick = loadReview;
-
-// ---------- alerts ----------
-async function loadAlerts(render) {
-  try {
-    const d = await api('/api/alerts?limit=50');
-    const newest = d.items.length ? d.items[0].request_id : 0;
-    const fresh = d.items.filter(a => a.request_id > lastAlert).length;
-    if (lastAlert && fresh && $('tab-alerts').classList.contains('hidden')) { $('alertCount').textContent = fresh + ' new'; $('alertCount').classList.remove('hidden'); }
-    const prev = lastAlert; lastAlert = Math.max(lastAlert, newest);
-    if (!render && $('tab-alerts').classList.contains('hidden')) return;
-    const list = $('alertList'); list.replaceChildren();
-    if (!d.items.length) list.append(el('div', {class: 'empty', text: 'No alerts yet.'}));
-    for (const a of d.items) {
-      const frame = el('div', {class: 'noimg', text: 'Loading frame…'});
-      imageUrl(a.frame_url).then(u => frame.replaceWith(photoBox(u, 'Frame'))).catch(() => frame.textContent = 'Frame unavailable');
-      list.append(el('div', {class: 'card' + (prev && a.request_id > prev ? ' new' : '')},
-        el('div', {}, el('small', {text: `${a.camera || 'camera'} · ${when(a.at)}`}), frame),
-        el('div', {}, el('small', {text: 'Registrant photo'}), photoBox(a.photo_url, 'No registrant photo on file')),
-        el('div', {}, statusPill(a.review_status), el('div', {class: 'score', text: a.score.toFixed(2)}),
-          el('h3', {}, a.ind_idn ? el('a', {href: '#', text: a.name || a.dps_nbr, onclick: ev => { ev.preventDefault(); openDetail(a.ind_idn); }}) : txt(a.name)),
-          el('p', {text: `DPS ${a.dps_nbr}` + (a.reviewed_by ? ` · ${a.review_status} by ${a.reviewed_by}` : ' · waiting for a reviewer')}))));
-    }
-  } catch {}
-}
-function startAlerts() { if (!alertTimer) { loadAlerts(false); alertTimer = setInterval(() => loadAlerts(false), 10000); } }
-
 // ---------- admin ----------
 async function loadHealth() {
   try {
     const h = await api('/api/admin/health');
     $('healthWarnings').replaceChildren(...(h.warnings.length ? h.warnings.map(w => el('div', {class: 'flag', text: w})) : [el('span', {class: 'pill ok', text: 'No problems found'})]));
-    const c = h.counts, r = h.review || {}, m = h.match_requests_24h || {}, pl = h.photo_links || {};
+    const c = h.counts, pl = h.photo_links || {};
     $('healthGrid').replaceChildren(
       stat('People (cleaned)', c.cleaned_people), stat('People (raw sor)', c.sor_people), stat('Offense records', c.cleaned_offenses),
       stat('Last raw load', h.last_load ? `${h.last_load.source_zip} · ${day(h.last_load.loaded_at)}` : null),
       stat('Removal ledger', h.removals ? `${h.removals.people} people, ${h.removals.notices} notices` : 'none yet'),
-      stat('Photo links flagged', h.photo_links ? `${pl.flagged} of ${pl.ok + pl.flagged}` : 'not checked'),
-      stat('Faces indexed', h.faces.ok || 0), stat('Faces flagged', (h.faces.no_face || 0) + (h.faces.fetch_failed || 0)),
-      stat('Face matching', h.face_matching.ready ? 'Ready' : 'Not set up'),
-      stat('Waiting for review', r.pending), stat('Match requests (24 h)', m.total ? `${m.total}, ${m.errors} errors` : 0),
-      stat('Match latency p95 (24 h)', m.p95_ms ? Math.round(m.p95_ms) + ' ms' : null));
+      stat('Photo links flagged', h.photo_links ? `${pl.flagged} of ${pl.ok + pl.flagged}` : 'not checked'));
     const tb = $('runs'); tb.replaceChildren();
     for (const x of h.runs) tb.append(row([x.run_id, x.job, when(x.started_at), x.seconds !== null ? x.seconds + ' s' : '…',
       el('span', {class: 'pill ' + ({ok: 'ok', warning: 'warn', error: 'bad'}[x.outcome] || ''), text: x.outcome}), x.summary]));

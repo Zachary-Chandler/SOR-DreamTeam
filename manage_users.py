@@ -9,8 +9,8 @@
 can't be recovered; rotate it. Once any user exists, the API stops running in local
 development mode and every request needs a key (X-API-Key header, or the dashboard's key box).
 
-Roles: analyst (search, view, add entries, submit images, see alerts), reviewer (+ confirm or
-reject candidate matches), admin (+ health dashboard and audit log). Standard library only.
+Roles: analyst (search, view, add entries), reviewer (same as analyst here; the face-detection
+branch adds match review), admin (+ health dashboard and audit log). Standard library only.
 """
 import argparse
 import hashlib
