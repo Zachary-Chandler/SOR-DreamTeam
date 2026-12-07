@@ -3,21 +3,21 @@
 --
 -- They live outside `sor` and `cleaned`, which every refresh drops and rebuilds, so nothing
 -- here is lost on a refresh. Applied automatically by the API at startup and by the pipeline
--- scripts that write to it (refresh.py, embed_faces.py, apply_removals.py, ...):
+-- scripts that write to it (refresh.py, apply_removals.py, manage_users.py, ...):
 --     psql sor -f docs/database/app_schema.sql
 --
 -- No views onto `cleaned` here: the transform drops and recreates that schema, which would
 -- drop any view that depends on it.
 --
 -- Removal notices: apply_removals.py deletes every row keyed on a removed person's dps_nbr
--- from photo_check.result, facematch.face, facematch.candidate, user_data.entry and history.*. The
+-- from photo_check.result, user_data.entry, history.* and ops.person_hash. The
 -- audit log keeps its entries (who did what, when), which may include DPS numbers.
 
--- R2 / R10: one row per pipeline run (refresh, removal notice, photo check, face embedding).
+-- R2 / R10: one row per pipeline run (refresh, removal notice, ...).
 CREATE SCHEMA IF NOT EXISTS ops;
 CREATE TABLE IF NOT EXISTS ops.run (
   run_id bigserial PRIMARY KEY,
-  job text NOT NULL,                      -- refresh | removal_notice | photo_check | embed_faces | ...
+  job text NOT NULL,                      -- refresh | removal_notice | ...
   started_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
   outcome text NOT NULL DEFAULT 'running',  -- running | ok | warning | error | skipped
@@ -82,7 +82,7 @@ CREATE TABLE IF NOT EXISTS audit.event (
   at timestamptz NOT NULL DEFAULT now(),
   actor text NOT NULL,
   role text,
-  action text NOT NULL,                   -- search | view | match_request | match_error | review | entry_add | ...
+  action text NOT NULL,                   -- search | view | entry_add | auth | ...
   target text,
   outcome text NOT NULL DEFAULT 'ok',     -- ok | error | denied
   detail jsonb NOT NULL DEFAULT '{}'::jsonb
@@ -108,44 +108,3 @@ CREATE TABLE IF NOT EXISTS user_data.entry (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS entry_dps_idx ON user_data.entry (dps_nbr);
-
--- F5-F10, R7-R9: face embeddings, match requests, candidates and reviewer decisions.
-CREATE SCHEMA IF NOT EXISTS facematch;
-CREATE TABLE IF NOT EXISTS facematch.face (
-  dps_nbr text PRIMARY KEY,
-  status text NOT NULL,                   -- ok | no_face | fetch_failed
-  detail text,
-  embedding real[],                       -- unit-length vector; NULL unless status = ok
-  model text,
-  photo_date timestamp,                   -- photo date from the export when this was embedded
-  embedded_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS facematch.request (
-  request_id bigserial PRIMARY KEY,
-  at timestamptz NOT NULL DEFAULT now(),
-  actor text NOT NULL,
-  source text NOT NULL CHECK (source IN ('photo', 'license', 'cctv')),
-  camera text,                            -- CCTV camera name
-  note text,
-  image bytea,                            -- the submitted image or CCTV frame (JPEG), for the reviewer
-  status text NOT NULL,                   -- candidates | no_candidates | no_face | error
-  faces_found integer,
-  latency_ms integer,
-  model text,
-  error text
-);
-CREATE INDEX IF NOT EXISTS request_at_idx ON facematch.request (at);
-CREATE TABLE IF NOT EXISTS facematch.candidate (
-  candidate_id bigserial PRIMARY KEY,
-  request_id bigint NOT NULL REFERENCES facematch.request ON DELETE CASCADE,
-  rank integer NOT NULL,
-  dps_nbr text NOT NULL,
-  score real NOT NULL,                    -- cosine similarity, see docs/FACE_MATCH.md
-  review_status text NOT NULL DEFAULT 'pending'
-    CHECK (review_status IN ('pending', 'confirmed', 'rejected', 'below_threshold')),
-  reviewed_by text,
-  reviewed_at timestamptz,
-  review_note text
-);
-CREATE INDEX IF NOT EXISTS candidate_pending_idx ON facematch.candidate (review_status) WHERE review_status = 'pending';
-CREATE INDEX IF NOT EXISTS candidate_dps_idx ON facematch.candidate (dps_nbr);

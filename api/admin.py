@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from . import audit, matching
+from . import audit
 from .auth import User, current_user, require
 from .db import exists, fetch_all, fetch_one, ro
 
@@ -31,7 +31,7 @@ def health_dashboard(user: User = Depends(require("admin"))):
     out = {"generated_at": datetime.now(timezone.utc), "warnings": []}
     schemas = {r["nspname"] for r in fetch_all(
         "SELECT nspname FROM pg_namespace WHERE nspname IN "
-        "('sor','cleaned','removals','photo_check','facematch','ops','sor_new','cleaned_new','cleaned_old')")}
+        "('sor','cleaned','removals','photo_check','ops','sor_new','cleaned_new','cleaned_old')")}
     out["counts"] = {
         "sor_people": _count('SELECT count(*) AS n FROM sor."INDV"') if "sor" in schemas else None,
         "cleaned_people": _count("SELECT count(*) AS n FROM cleaned.individual") if "cleaned" in schemas else None,
@@ -70,20 +70,6 @@ def health_dashboard(user: User = Depends(require("admin"))):
         FROM photo_check.result""") if exists("photo_check.result") else None
     if out["photo_links"] and out["photo_links"]["flagged"]:
         out["warnings"].append(f"{out['photo_links']['flagged']} photo link(s) flagged as not resolving (R12)")
-    out["faces"] = {r["status"]: r["n"] for r in fetch_all(
-        "SELECT status, count(*) AS n FROM facematch.face GROUP BY status")} if exists("facematch.face") else {}
-    out["face_matching"] = matching.status(user)
-    out["review"] = fetch_one("""
-        SELECT count(*) FILTER (WHERE review_status = 'pending') AS pending,
-               min(r.at) FILTER (WHERE review_status = 'pending') AS oldest_pending,
-               count(*) FILTER (WHERE review_status = 'confirmed') AS confirmed,
-               count(*) FILTER (WHERE review_status = 'rejected') AS rejected
-        FROM facematch.candidate c JOIN facematch.request r USING (request_id)""") if exists("facematch.candidate") else None
-    out["match_requests_24h"] = fetch_one("""
-        SELECT count(*) AS total, count(*) FILTER (WHERE status = 'error') AS errors,
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS median_ms,
-               percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
-        FROM facematch.request WHERE at > now() - interval '24 hours'""") if exists("facematch.request") else None
     out["audit_problems_24h"] = fetch_all("""
         SELECT action, outcome, count(*) AS n FROM audit.event
         WHERE at > now() - interval '24 hours' AND outcome <> 'ok' GROUP BY 1, 2 ORDER BY 3 DESC""") \
@@ -99,7 +85,7 @@ def audit_log(start: Optional[datetime] = None, end: Optional[datetime] = None,
               format: str = Query("json", pattern="^(json|csv)$"), limit: int = Query(500, ge=1, le=50000),
               user: User = Depends(require("admin"))):
     """R11: everything that happened in a time range (default: the last 7 days): searches, views,
-    match requests, match errors, reviewer decisions and who made them, entries, pipeline runs.
+    entries, denied requests, pipeline runs.
     format=csv downloads it."""
     end = end or datetime.now(timezone.utc)
     start = start or end - timedelta(days=7)

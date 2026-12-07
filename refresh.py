@@ -4,7 +4,7 @@ Usage:
     python3 refresh.py [connection]                      # newest *.zip in data/, if not already loaded
     python3 refresh.py [connection] --zip FILE           # a specific export
     python3 refresh.py [connection] --watch DIR          # newest *.zip in DIR
-    python3 refresh.py [connection] --photo-check --embed      # also check photo links / embed new faces
+    python3 refresh.py [connection] --photo-check        # also check DPS photo links afterwards
     python3 refresh.py [connection] --loop 24            # stay running; look for a new export every 24 h
 
 DPS needs a login to download the export, so a person (or anything with the DPS account) drops
@@ -23,14 +23,13 @@ One run:
   5. history                  addresses and registration events seen in this export are added to
                               history.address / history.event, so the detail view shows past ones
                               (DPS only ships the current address and latest event).
-  6. --photo-check / --embed  optional: check_photo_links.py, embed_faces.py. Both only process new
-                              or changed people (embed_faces re-embeds a person whose photo date
-                              changed), so only changed records cost anything downstream.
+  6. --photo-check            optional: check_photo_links.py (checks new people and flagged or stale
+                              links first; see docs/database/PHOTOS.md).
 Every run, skipped or not, is logged in ops.run and shows on the admin dashboard (R10).
 
 Note on "insert/update only what changed": `sor` and `cleaned` are rebuilt from the export and
 swapped in atomically, so unchanged records are never duplicated and readers never see a half
-load. The diff tells you exactly what changed and drives the expensive downstream work.
+load. The diff tells you exactly what changed.
 
 Exit codes: 0 done or nothing new, 1 a step failed (see ops.run and the output).
 """
@@ -135,7 +134,7 @@ def step(name, cmd, conn, say):
     return p.returncode == 0, round(time.time() - t0, 1), out[-15:]
 
 
-def refresh(conn, zip_path, force=False, photo_check=False, embed=False, say=print):
+def refresh(conn, zip_path, force=False, photo_check=False, say=print):
     ops_log.ensure_app_schema(conn)
     digest = sha256(zip_path)
     if not force and already_loaded(conn, digest):
@@ -186,10 +185,6 @@ def refresh(conn, zip_path, force=False, photo_check=False, embed=False, say=pri
         ok, secs, out = step("photo_check", ["check_photo_links.py"], conn, say)
         details["steps"]["photo_check"] = {"ok": ok, "seconds": secs}
         outcome = outcome if ok else "warning"
-    if embed:
-        ok, secs, out = step("embed_faces", ["embed_faces.py"], conn, say)
-        details["steps"]["embed_faces"] = {"ok": ok, "seconds": secs, "output": out[-3:]}
-        outcome = outcome if ok else "warning"
 
     summary = (f"{zip_path.name}: {total} people" +
                (f", {added} added, {changed} changed, {dropped} dropped" if have_baseline else " (baseline)"))
@@ -207,7 +202,6 @@ def main(argv=None):
     src.add_argument("--watch", type=Path, default=ROOT / "data", help="folder to take the newest *.zip from")
     ap.add_argument("--force", action="store_true", help="load even if this zip was loaded before")
     ap.add_argument("--photo-check", action="store_true", help="run check_photo_links.py afterwards")
-    ap.add_argument("--embed", action="store_true", help="run embed_faces.py afterwards (new/changed photos)")
     ap.add_argument("--loop", type=float, metavar="HOURS", help="keep running, checking every HOURS")
     a = ap.parse_args(argv)
 
@@ -218,7 +212,7 @@ def main(argv=None):
                 print(f"no export zip found in {a.watch}; put the DPS download there")
                 code = 1 if not a.loop else 0
             else:
-                code = refresh(a.connection, zip_path, a.force, a.photo_check, a.embed)
+                code = refresh(a.connection, zip_path, a.force, a.photo_check)
         except DbError as e:
             print(f"ERROR {e}")
             code = 1

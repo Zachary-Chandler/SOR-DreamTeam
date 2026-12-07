@@ -33,7 +33,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,9 +48,6 @@ PHOTO_STUB = {"99000003": "missing", "99000010": "ok", "99000011": "ok", "990000
 PHOTO_FLAGS = {"99000003": "not_found", "99000012": "not_image"}
 # The biweekly update export (make_demo_data.py --update) changes exactly these people.
 UPDATE_CHANGES = {"added": ["99000251"], "dropped": ["99000013"], "changed": ["99000011", "99000012"]}
-# make_demo_faces.py: registrant photos for 99000020-24, and probes of three of them.
-FACE_PROBES = {"probe_photo.jpg": ("photo", "99000021"), "probe_license.jpg": ("license", "99000022")}
-CCTV_DPS = "99000023"
 REAL_DATA_GUARD = 1000  # more people than this, or any non-99 DPS number => looks like real data
 
 results = []  # (step, check, ok, detail)
@@ -130,14 +126,6 @@ class API:
     def post_json(self, path, obj, key=None):
         return self.call(path, json.dumps(obj).encode(), "application/json", key)
 
-    def post_image(self, path, image, fields, key=None):
-        b = "dryrun" + uuid.uuid4().hex
-        parts = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-                         for k, v in fields.items())
-        parts += (f'--{b}\r\nContent-Disposition: form-data; name="image"; filename="{Path(image).name}"\r\n'
-                  "Content-Type: image/jpeg\r\n\r\n").encode() + Path(image).read_bytes() + f"\r\n--{b}--\r\n".encode()
-        return self.call(path, parts, f"multipart/form-data; boundary={b}", key)
-
 
 def user_key(conn, name, role):
     """Create the dry run's own user (or give it a new key) and return the key."""
@@ -145,13 +133,6 @@ def user_key(conn, name, role):
     if code != 0:
         code, out = run(py("manage_users.py", *conn, "rotate", name), show=False)
     return out.splitlines()[-1].strip() if code == 0 and out else ""
-
-
-def has_cv2():
-    p = subprocess.run(py("-c", "import cv2, numpy; from facematch.engine import MODEL_DIR, DETECTOR_FILE, "
-                             "RECOGNIZER_FILE; assert (MODEL_DIR / DETECTOR_FILE).exists() and "
-                             "(MODEL_DIR / RECOGNIZER_FILE).exists()"), cwd=ROOT, capture_output=True)
-    return p.returncode == 0
 
 
 class PhotoStub(http.server.BaseHTTPRequestHandler):
@@ -211,9 +192,9 @@ def main():
         code, _ = run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", SCHEMA_SQL] + conn, show=False)
         check(0, "created schema cleaned from docs/database/schema.sql (first-time setup)", code == 0)
     # Start from a clean ledger so the removal steps are checked from scratch, and with no
-    # run history, address history, face index or team entries from an earlier dry run. The
+    # run history, address history or team entries from an earlier dry run. The
     # audit log and user accounts are kept (the audit log is append-only by design).
-    for schema in ("removals", "photo_check", "ops", "history", "facematch", "user_data"):
+    for schema in ("removals", "photo_check", "ops", "history", "user_data"):
         db.q(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
     code, out = run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", APP_SCHEMA_SQL] + conn, show=False)
     check(0, "app schemas created (docs/database/app_schema.sql)", code == 0, out[-200:] if code else "")
@@ -397,116 +378,55 @@ def main():
     check(12, "each refresh is logged in ops.run",
           db.count("ops.run WHERE job = 'refresh'") == 3 and db.count("ops.run WHERE outcome = 'skipped'") == 1)
 
-    # ---- 13. Face index (F5) ------------------------------------------------------------
-    print("\n== Step 13: face index (embed_faces.py), with AI-generated demo faces")
-    faces = data / "faces"
-    cv_ok = has_cv2()
-    if not cv_ok:
-        skip(13, "face index and face-match checks", "this Python has no opencv/numpy or the models are missing: "
-             "pip install -r facematch/requirements.txt && python3 models/download_models.py")
-    else:
-        code, _ = run(py("demo/make_demo_faces.py", faces), show=False)
-        check(13, "demo face photos and probes written", code == 0 and (faces / "probe_photo.jpg").exists())
-        code, out = run(py("embed_faces.py", *conn, "--photo-dir", faces / "photos"))
-        check(13, "embed_faces exits 0", code == 0, f"exit {code}")
-        check(13, "5 registrant faces indexed", db.count("facematch.face WHERE status = 'ok'") == 5)
-        code, out = run(py("evaluate_matching.py", *conn, "--photo-dir", faces / "photos", "--out",
-                           data / "FACE_MATCH_EVALUATION.md"))
-        check(13, "accuracy/fairness report runs (NF1, NF2)", code == 0 and (data / "FACE_MATCH_EVALUATION.md").exists())
-
-    # ---- 14. API: roles, readable records, entries, matching, review, alerts (R1, R4-R9) --
-    print("\n== Step 14: API features with users and roles")
+    # ---- 13. API: roles, readable records, entries (R1, R4-R6) ------------------------
+    print("\n== Step 13: API features with users and roles")
     if not api:
-        skip(14, "API feature checks", "no --api URL given")
+        skip(13, "API feature checks", "no --api URL given")
     else:
         ka, kr, kadm = keys["analyst"], keys["reviewer"], keys["admin"]
         status, _ = api.get("/api/individuals?q=SAMPLE", key="")
-        check(14, "no API key -> 401", status == 401, f"status {status}")
+        check(13, "no API key -> 401", status == 401, f"status {status}")
         ind = db.q("SELECT ind_idn FROM cleaned.individual WHERE dps_nbr = '99000011'")
         for by, q in (("id", "99000011"), ("address", "NEWPLACE"), ("offense", "DEMO OFFENSE")):
             status, body = api.get(f"/api/individuals?q={urllib.parse.quote(q)}&by={by}", key=ka)
             found = [x["ind_idn"] for x in (body or {}).get("items", [])]
-            check(14, f"analyst can search by {by} (R4)", status == 200 and (ind in found if by != "offense" else found),
+            check(13, f"analyst can search by {by} (R4)", status == 200 and (ind in found if by != "offense" else found),
                   f"status {status}, {len(found)} people")
         status, d = api.get(f"/api/individuals/{ind}", key=ka)
         d = d or {}
-        check(14, "detail shows readable person fields (R5)", status == 200 and (d.get("person") or {}).get("sex") == "MALE",
+        check(13, "detail shows readable person fields (R5)", status == 200 and (d.get("person") or {}).get("sex") == "MALE",
               str((d.get("person") or {}).get("sex")))
-        check(14, "detail shows current and previous address (R6)",
+        check(13, "detail shows current and previous address (R6)",
               len(d.get("addresses", {}).get("current", [])) == 1 and len(d.get("addresses", {}).get("previous", [])) == 1)
-        check(14, "detail shows the registration timeline (R6)", any(e.get("event_type") for e in d.get("events", [])))
+        check(13, "detail shows the registration timeline (R6)", any(e.get("event_type") for e in d.get("events", [])))
         status, o = api.get(f"/api/individuals/{ind}/offenses", key=ka)
-        check(14, "offenses have readable descriptions (R5)",
+        check(13, "offenses have readable descriptions (R5)",
               status == 200 and all(x.get("offense_description") for x in (o or {}).get("items", [None]) if x))
         status, _ = api.post_json(f"/api/individuals/{ind}/entries", {"entry_type": "sighting", "body": "dry run entry"}, key=ka)
         status2, d = api.get(f"/api/individuals/{ind}", key=ka)
-        check(14, "analyst adds an entry and it shows on the record (R1)",
+        check(13, "analyst adds an entry and it shows on the record (R1)",
               status in (200, 201) and any(e.get("body") == "dry run entry" for e in (d or {}).get("entries", [])), f"status {status}")
-        if not cv_ok:
-            skip(14, "face matching checks", "no opencv in this Python")
-        else:
-            # The API reloads its face index within 30 s of embed_faces.py.
-            for _ in range(40):
-                status, st = api.get("/api/match/status", key=ka)
-                if (st or {}).get("faces_indexed") == 5:
-                    break
-                time.sleep(1)
-            check(14, "API face index loaded 5 faces", (st or {}).get("faces_indexed") == 5, str(st))
-            cand = None
-            for probe, (source, want) in FACE_PROBES.items():
-                status, m = api.post_image("/api/match", faces / probe, {"source": source, "note": "dry run"}, key=ka)
-                top = ((m or {}).get("candidates") or [{}])[0]
-                check(14, f"{source} probe matches {want} and needs review (R7, F8)",
-                      status == 200 and top.get("dps_nbr") == want and top.get("review_status") == "pending",
-                      f"top {top.get('dps_nbr')} score {top.get('score')}")
-                cand = cand or top.get("candidate_id")
-            status, m = api.post_image("/api/match", faces / "probe_stranger.jpg", {"source": "photo"}, key=ka)
-            check(14, "a stranger matches nobody above the threshold", status == 200 and (m or {}).get("status") == "no_candidates",
-                  f"best {max([c['score'] for c in (m or {}).get('candidates', [])] or [0]):.2f}")
-            bad = data / "not_an_image.jpg"
-            bad.write_text("this is not an image")
-            status, _ = api.post_image("/api/match", bad, {"source": "photo"}, key=ka)
-            check(14, "a file that isn't an image is rejected and logged as a match error", status in (400, 422),
-                  f"status {status}")
-            status, _ = api.get("/api/review/queue", key=ka)
-            check(14, "analyst cannot open the review queue -> 403", status == 403, f"status {status}")
-            status, q = api.get("/api/review/queue", key=kr)
-            check(14, "reviewer sees the 2 pending matches (R8)", status == 200 and len((q or {}).get("items", [])) == 2)
-            status, _ = api.post_json(f"/api/review/{cand}", {"decision": "confirm", "note": "dry run"}, key=kr)
-            check(14, "reviewer confirms a match", status == 200, f"status {status}")
-            status, _ = api.post_json(f"/api/review/{cand}", {"decision": "reject"}, key=kr)
-            check(14, "a decided match can't be decided again -> 409", status == 409, f"status {status}")
-            code, out = run(py("cctv_client.py", "--source", faces / "cctv", "--camera", "DRYRUN-CAM", "--api", api.url,
-                               "--api-key", ka, "--every", "0", "--cooldown", "0"))
-            check(14, "CCTV client raises an alert for the registrant in frame (R9)", code == 0 and CCTV_DPS in out)
-            status, al = api.get("/api/alerts", key=ka)
-            items = (al or {}).get("items", [])
-            check(14, "GET /api/alerts lists it with the camera, frame and score",
-                  any(a.get("dps_nbr") == CCTV_DPS and a.get("camera") == "DRYRUN-CAM" and a.get("frame_url") for a in items))
-
-    # ---- 15. Admin health and audit trail (R10, R11) --------------------------------------
-    print("\n== Step 15: admin health dashboard and audit trail")
+    # ---- 14. Admin health and audit trail (R10, R11) --------------------------------------
+    print("\n== Step 14: admin health dashboard and audit trail")
     if not api:
-        skip(15, "admin checks", "no --api URL given")
+        skip(14, "admin checks", "no --api URL given")
     else:
         status, _ = api.get("/api/admin/health", key=keys["analyst"])
-        check(15, "analyst cannot open admin health -> 403", status == 403, f"status {status}")
+        check(14, "analyst cannot open admin health -> 403", status == 403, f"status {status}")
         status, h = api.get("/api/admin/health", key=keys["admin"])
-        check(15, "admin health shows counts and the refresh runs (R10)",
+        check(14, "admin health shows counts and the refresh runs (R10)",
               status == 200 and (h or {}).get("counts", {}).get("cleaned_people") and
               any(r.get("job") == "refresh" for r in (h or {}).get("runs", [])))
         since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started - 5))
         status, au = api.get(f"/api/admin/audit?start={since}&limit=5000", key=keys["admin"])
         acts = {(a["action"], a["actor"]) for a in (au or {}).get("items", [])}
         want = {("search", "dryrun-analyst"), ("entry_add", "dryrun-analyst"), ("refresh", "refresh.py")}
-        if cv_ok:
-            want |= {("match_request", "dryrun-analyst"), ("match_error", "dryrun-analyst"), ("review", "dryrun-reviewer")}
-        check(15, "audit trail has searches, entries, refreshes, match requests/errors and reviewer decisions (R11)",
+        check(14, "audit trail has searches, entries and refreshes (R11)",
               status == 200 and want <= acts, f"missing {sorted(want - acts)}")
         status, csv_text = api.call(f"/api/admin/audit?start={since}&format=csv", key=keys["admin"], raw=True)
-        check(15, "audit trail downloads as CSV", status == 200 and (csv_text or "").startswith("event_id,"),
+        check(14, "audit trail downloads as CSV", status == 200 and (csv_text or "").startswith("event_id,"),
               (csv_text or "")[:40])
-        check(15, "audit log is append-only (DELETE is refused)",
+        check(14, "audit log is append-only (DELETE is refused)",
               db.q("DELETE FROM audit.event WHERE event_id = (SELECT min(event_id) FROM audit.event)") is None)
 
     if api:

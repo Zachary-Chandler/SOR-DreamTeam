@@ -1,5 +1,5 @@
 """Database access for the API: a read-only pool for registry data and a writer pool for the
-app schemas (audit log, user entries, match requests, reviews; docs/database/app_schema.sql)."""
+app schemas (audit log, user entries, users, run log; docs/database/app_schema.sql)."""
 import logging
 import os
 from pathlib import Path
@@ -35,7 +35,7 @@ def open_pools():
             finally:
                 conn.execute("SELECT pg_advisory_unlock(%s)", (SCHEMA_LOCK,))
     except Exception:  # the registry search still works without the app schemas
-        log.exception("could not apply app_schema.sql; writes (audit, entries, matching) will fail")
+        log.exception("could not apply app_schema.sql; writes (audit, entries) will fail")
 
 
 def close_pools():

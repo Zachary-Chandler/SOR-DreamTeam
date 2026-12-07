@@ -3,8 +3,8 @@
 Users are created with manage_users.py; each has a role and an API key, sent as X-API-Key.
 Only a SHA-256 of the key is stored.
 
-    analyst   search, view, add entries (R1), submit images for matching (R7), see alerts (R9)
-    reviewer  everything an analyst can, plus confirm/reject candidate matches (R8)
+    analyst   search, view, add entries (R1)
+    reviewer  same as analyst on this branch (the face-detection branch adds match review, R8)
     admin     everything, plus the health dashboard (R10) and the audit log (R11)
 
 With no users and no API_KEY set, the API runs in local development mode: every caller is

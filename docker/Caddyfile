@@ -5,8 +5,6 @@
 	tls internal
 	encode gzip
 	reverse_proxy api:8000 {
-		# Spread requests across API containers if you scale them: docker compose up --scale api=3
-		lb_policy least_conn
 		health_uri /health
 	}
 }

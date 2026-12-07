@@ -195,8 +195,9 @@ def ledger_exists(conn):
 
 
 # Per-person tables outside the rebuilt schemas, keyed on the 8-digit dps_nbr: photo-link results,
-# face embeddings and match candidates, data users entered, address/event history and the
-# refresh fingerprint. Cleared too.
+# data users entered, address/event history and the refresh fingerprint. Cleared too. The
+# facematch.* tables only exist if the face-detection branch was run on this database; tables
+# that don't exist are skipped.
 SIDE_TABLES = ["photo_check.result", "facematch.face", "facematch.candidate", "user_data.entry",
                "history.address", "history.event", "ops.person_hash"]
 SIDE_SQL = """
