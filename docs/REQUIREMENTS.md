@@ -24,8 +24,8 @@ Status: **Done** = built and tested. **Partial** = built, with a gap explained i
 | # | Story | Pri | Status | Where | Notes |
 | --- | --- | --- | --- | --- | --- |
 | R1 | Users add their own data | 1 | Done | `POST /api/individuals/{id}/entries`, `POST /api/entries` (someone not in the registry); stored in `user_data.entry` | Kept apart from DPS data, so a refresh never touches it. Removal emails delete entries about removed people. Dry run step 13. |
-| R2 | Biweekly updates | 1 | Partial | `refresh.py` + scheduler (`docs/REFRESH.md`) | Checking for a new zip, comparing and loading are automatic. **Downloading isn't:** the export is behind a DPS login, so someone puts the zip in `data/` (agreed with the team; we don't store the DPS password). |
-| R3 | Apply email status change | 2 | Done | `apply_removals.py` | Dry run steps 8-11 |
+| R2 | Biweekly updates | 1 | Done | `download_registry.py` (logs in to DPS and downloads), `refresh.py` (loads and compares), `run_daily.sh` + scheduler (`docs/REFRESH.md`) | The DPS login is kept in `.env` (gitignored). Tested against the live DPS site: the 2026-12-02 export downloaded and loaded (108,674 people). Downloading by hand still works. |
+| R3 | Apply email status change | 2 | Done | `apply_removals.py`; `fetch_removal_emails.py` finds the emails in Gmail, checks they came from DPS, and applies them | Dry run steps 8-11; `tests/test_fetch_removal_emails.py`. Not yet run against a live Gmail inbox (needs your app password). |
 | R4 | Search by name / ID | 1 | Done | Search tab; `by=name` / `by=id` (also address and offense) | Dry run steps 7, 13 |
 | R5 | Readable offenses and places | 1 | Done | `cleaned.offense_detail` view: description, citation, status, category, jurisdiction. Person fields are shown as words too. | DPS's `COS` event code has no description in the export, so it's shown as the raw code. |
 | R6 | Photo, address history, timeline | 1 | Done | Detail view; `history.address` and `history.event` | DPS only ships the current address and latest event, so history builds up from one refresh to the next, starting with the first. Dry run steps 12-13. |

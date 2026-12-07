@@ -40,7 +40,7 @@ That's all. The clean step creates the `cleaned` schema itself.
 
 ## Every refresh (about every 2 weeks)
 
-Save the new zip in the `data/` folder (it's gitignored), then run:
+Save the new zip in the `data/` folder (it's gitignored), or let `python3 download_registry.py` download it for you (see "Automatic" below). Then run:
 
 ```
 python3 refresh.py postgresql://localhost/sor
@@ -70,6 +70,31 @@ Until the first removal email has been applied, step 3 prints `no ledger found .
 
 The one-at-a-time steps don't record what changed. Only `refresh.py` does that.
 
+## Automatic: download, refresh and removal emails every day
+
+Three scripts can do the routine above for you:
+
+- `download_registry.py` logs in to the DPS website and downloads a new export into `data/`.
+- `refresh.py` loads it.
+- `fetch_removal_emails.py` checks Gmail for DPS removal emails and applies them.
+
+1. Create `.env` in the repo root (it's gitignored) from the example, and fill in the `SOR_*` and `GMAIL_*` lines:
+   ```
+   cp api/.env.example .env
+   chmod 600 .env
+   ```
+   `GMAIL_APP_PASSWORD` is a Gmail app password, not your normal password. How to make one: `docs/database/REMOVALS.md`.
+2. Test each part. These change nothing:
+   ```
+   python3 download_registry.py --check
+   python3 fetch_removal_emails.py postgresql://localhost/sor --check
+   ```
+3. Run everything once:
+   ```
+   ./run_daily.sh postgresql://localhost/sor
+   ```
+4. Schedule it once a day with launchd (Mac) or cron: `docs/REFRESH.md`.
+
 ## Users (for the API)
 
 ```
@@ -95,7 +120,9 @@ To test everything end to end on fake data, see `demo/DRY_RUN.md`.
 
 ## When a DPS removal email arrives
 
-DPS emails a list of people who must be removed from any copy of the registry we keep (Texas Code of Criminal Procedure Ch. 62.251). The email comes from `TxSOR@dps.texas.gov` with the subject "Removal from Texas Sex Offender Registry". Apply it as soon as it arrives. Don't wait for the next refresh. It's one script that you run by hand.
+DPS emails a list of people who must be removed from any copy of the registry we keep (Texas Code of Criminal Procedure Ch. 62.251). The email comes from `TxSOR@dps.texas.gov` with the subject "Removal from Texas Sex Offender Registry". Apply it as soon as it arrives. Don't wait for the next refresh.
+
+If you set up `fetch_removal_emails.py` (above), it finds and applies these for you. It also checks the email really came from DPS. To do one by hand:
 
 1. In Gmail, open the email, click ⋮ → **Download message**. Save the `.eml` file **outside the repo**, for example in `~/Downloads`. It has real names and dates of birth. (Saving just the email text as a `.txt` file also works.)
 2. Run:

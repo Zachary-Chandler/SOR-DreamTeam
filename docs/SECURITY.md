@@ -25,6 +25,13 @@ A request without a valid key gets 401. A user whose role is too low gets 403. B
 
 **Before any user exists**, the API runs in *local development mode*: everyone is `local-dev` with the admin role, and the dashboard shows a banner saying so. Creating the first user turns this off. A shared `API_KEY` in `.env` also still works and counts as an admin called `shared-key`. Remove it once everyone has their own key.
 
+## Logins the scripts use
+
+`download_registry.py` needs the DPS website login, and `fetch_removal_emails.py` needs a Gmail app password. Both go in `.env` in the repo root. It's gitignored, and also kept out of Docker images by `.dockerignore`. Make it readable only by you with `chmod 600 .env`.
+
+- Use a Gmail **app password**, not your Google password. It can be deleted on its own at any time, and it only lets the script read mail.
+- Anyone with the DPS login can download the export as you, and DPS records who downloads it. If the password has been shared anywhere else (chat, email), change it on the DPS site and update `.env`.
+
 ## HTTPS (NF3)
 
 Use HTTPS for anything other than your own laptop. Two ways:
