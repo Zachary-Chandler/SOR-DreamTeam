@@ -74,8 +74,9 @@ services:
       db:
         condition: service_healthy
 
-  # R2: picks up a new DPS zip dropped into ./data once a day; does nothing if it was already loaded.
-  # docker compose --profile scheduler up -d
+  # Once a day: run_daily.sh downloads a new export from DPS, loads it (refresh.py; does nothing
+  # if already loaded), then checks Gmail for DPS removal emails and applies them. Logins come
+  # from .env. One loop, so two loads never overlap.  docker compose --profile scheduler up -d
   scheduler:
     build:
       context: .
@@ -90,7 +91,7 @@ services:
     volumes:
       - .:/app
       - ./data:/data
-    command: ["python3", "refresh.py", "--watch", "/data", "--photo-check", "--loop", "24"]
+    command: ["sh", "-c", "while true; do sh run_daily.sh; echo 'next run in 24 h'; sleep 86400; done"]
     depends_on:
       db:
         condition: service_healthy

@@ -11,7 +11,7 @@ Just want to try it on fake data? Run `./demo/run_demo.sh` instead (see `demo/RE
 | `db` | PostgreSQL 18 with a database called `sor`. Your data is kept in a Docker volume called `pgdata`, so it survives restarts. | `docker compose up -d` |
 | `api` | The API and dashboard (`api/`) on http://localhost:8000 | `docker compose up -d` |
 | `pipeline` | A container with `psql` and Python, for running the scripts | `docker compose run --rm pipeline ...` (one command at a time) |
-| `scheduler` | Optional. Runs `refresh.py --watch /data --photo-check` once a day (this includes the photo check) (`docs/REFRESH.md`) | `docker compose --profile scheduler up -d` |
+| `scheduler` | Optional. Runs `run_daily.sh` once a day: downloads a new export from DPS, loads it, and applies new DPS removal emails from Gmail (`docs/REFRESH.md`). Needs the logins in `.env`. | `docker compose --profile scheduler up -d` |
 | `proxy` | Optional. Caddy, for HTTPS on https://localhost:8443 (`docs/SECURITY.md`) | `docker compose --profile https up -d` |
 
 The repo's `data/` folder is shared with the containers as `/data`. It's gitignored, so files you put there are never committed.
@@ -19,6 +19,7 @@ The repo's `data/` folder is shared with the containers as `/data`. It's gitigno
 ## First time
 
 1. Download the export from https://sor.dps.texas.gov and put the zip in `data/`. Don't unzip it.
+   Or put your DPS login in `.env` (see `docs/REFRESH.md`) and run `docker compose run --rm pipeline python3 download_registry.py` to download it.
 2. Start the database and the API:
    ```
    docker compose up -d
@@ -51,9 +52,11 @@ docker compose run --rm pipeline python3 refresh.py --watch /data
 
 It loads the newest zip, cleans it, re-applies removals and records what changed. If that zip was already loaded, it does nothing. Add `--photo-check` to also check DPS photo links. The first check visits about 100,000 links on the DPS site, so read `docs/database/PHOTOS.md` first.
 
-To have this happen by itself, start the scheduler: `docker compose --profile scheduler up -d`. It checks `data/` once a day. You still have to download the zip and put it in `data/` yourself, because the DPS site needs a login.
+To have this happen by itself, put your DPS login and Gmail app password in `.env` (copy the lines from `api/.env.example`; how-to in `docs/REFRESH.md` and `docs/database/REMOVALS.md`), then start the scheduler: `docker compose --profile scheduler up -d`. Once a day it downloads a new export if there is one, loads it, and applies any new DPS removal emails. See what it did with `docker compose logs scheduler`.
 
 ## When a DPS removal email arrives
+
+If the scheduler is running with your Gmail app password set, it does this for you once a day. To check right away: `docker compose run --rm pipeline python3 fetch_removal_emails.py`. By hand:
 
 In Gmail, open the email and click ⋮ → **Download message**. Copy the `.eml` file into `data/` (gitignored, and `.eml` files are also blocked by `.gitignore`). Then:
 
@@ -90,6 +93,8 @@ You can change these in a `.env` file in the repo root (it's gitignored). Docker
 | `API_WORKERS` | `4` | Number of API worker processes |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Other websites allowed to call the API from a browser |
 | `HTTPS_PORT` / `SITE_ADDRESS` | `8443` / `localhost` | For the `https` profile |
+| `SOR_USERNAME`, `SOR_PASSWORD`, `SOR_CONTACT_*` | empty | DPS website login for `download_registry.py` (`docs/REFRESH.md`) |
+| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | empty | Gmail for `fetch_removal_emails.py` (`docs/database/REMOVALS.md`) |
 
 The ports only listen on your own machine (`127.0.0.1`). The default password is fine for local use only.
 

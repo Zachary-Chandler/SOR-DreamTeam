@@ -27,6 +27,9 @@ This loads 250 made-up people through the whole pipeline and starts the dashboar
 | `apply_removals.py` | Removes people listed in a DPS removal email, keeps a list of them so they stay removed, and has a `--status` health check | `docs/database/REMOVALS.md` |
 | `check_photo_links.py` | Checks each person's DPS photo link and flags the ones that don't work | `docs/database/PHOTOS.md` |
 | `refresh.py` | The regular update: load, clean and re-apply removals in one go, then record who was added, changed or dropped | `docs/REFRESH.md` |
+| `download_registry.py` | Logs in to the DPS website with your account and downloads the newest export into `data/`, if it's new | `docs/REFRESH.md` |
+| `fetch_removal_emails.py` | Checks Gmail for DPS removal emails, makes sure they really came from DPS, and applies new ones | `docs/database/REMOVALS.md` |
+| `run_daily.sh` | Runs download → refresh → removal emails in order. Schedule it once a day. | `docs/REFRESH.md` |
 | `api/` | The web API and dashboard: search, person details, team notes, admin health page and audit log | `api/README.md` |
 | `manage_users.py` | Creates users and their API keys (roles: analyst, reviewer, admin) | `docs/SECURITY.md` |
 | `inspect_registry.py` | Lists the files in an export zip with their line counts and a masked first line (no personal data shown) | |
@@ -49,6 +52,7 @@ Both cover first-time setup, the regular refresh, and removal emails. The rest o
 ## Read this first
 
 - **Never commit registry data.** Everyone downloads the export themselves from DPS. `.gitignore` already blocks zip files, `data/` and `.eml` files. Keep it that way.
+- **Logins go in `.env` only.** The DPS website login and the Gmail app password live in `.env` in the repo root, which is gitignored. Never put them in any other file.
 - **Removal emails are a legal duty.** When DPS emails that someone was removed from the registry, we must remove them from our copy (Texas Code of Criminal Procedure Ch. 62.251). Run `apply_removals.py` as soon as one arrives (see `SETUP.md`). Never commit these emails. They contain names and dates of birth.
 - Texas law limits how registry information can be used. For example, you can't use it to harass someone. Read the terms you accept when you create your DPS account before you share anything.
 - Not everyone on the registry is in the public data. DPS says only fingerprints can positively link a person to a record. The export changes twice a week, so always note which download you are using.
@@ -61,7 +65,7 @@ Both cover first-time setup, the regular refresh, and removal emails. The rest o
 
 ## Load the export (quick version)
 
-1. Download the export from https://sor.dps.texas.gov (Download Registry). You get a file like `20261007_DATA-CURRENT.zip`. Don't unzip it.
+1. Download the export from https://sor.dps.texas.gov (Download Registry). You get a file like `20261007_DATA-CURRENT.zip`. Don't unzip it. (Or let `download_registry.py` do it. See `docs/REFRESH.md`.)
 2. Create the database: `createdb sor`
 3. Load it:
    ```

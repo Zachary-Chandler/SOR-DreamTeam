@@ -28,7 +28,7 @@ transform_to_cleaned.py   -->  schema `cleaned`
 
 ## How it works
 
-It's one script, run by hand: `python3 apply_removals.py NOTICE [connection]`. There's no n8n, scheduler, approval email, or sender check. One run does five steps:
+`apply_removals.py NOTICE [connection]` applies one email you've saved. `fetch_removal_emails.py` (below) can find the emails in Gmail and run it for you. One run of `apply_removals.py` does five steps:
 
 1. **Database status.** Checks the database is reachable and that `sor` and `cleaned` exist. Stops with exit 1 if not, before reading the notice. `--status` runs only this step and prints row counts, the last raw load, ledger size, and any leftover staging schemas.
 2. **Parse.** Accepts a Gmail "Download message" `.eml`, a plain text body, or an HTML body, or stdin (`-`). For `.eml` files it decodes quoted-printable or base64 and prefers the `text/plain` part. Only lines after `Record(s):` that match `NAME  YYYY-MM-DD  DIGITS` are used. The DPS number is zero-padded to 8 digits and duplicates are dropped. Refuses (exit 2) a notice with no records or more than `--max` people (default 1000), as a guard against a bad parse.
@@ -39,6 +39,46 @@ It's one script, run by hand: `python3 apply_removals.py NOTICE [connection]`. T
 Exit codes: 0 done, 1 error, 2 refused, 3 applied but someone missed.
 
 `transform_to_cleaned.py` calls the same code on `cleaned_new` before the swap. The `sor` schema has to be cleared by hand with `--reapply` after each raw load (see `SETUP.md`). Until then, removed people can sit in `sor` for a short window, which is one more reason nothing public should read from `sor`.
+
+## Fetching the emails automatically
+
+`fetch_removal_emails.py` checks Gmail for removal emails and runs the five steps above on each new one. `run_daily.sh` runs it once a day (`docs/REFRESH.md`).
+
+**Setup, once:**
+
+1. Your Google account needs 2-Step Verification turned on.
+2. Make an app password: Google Account → Security → 2-Step Verification → **App passwords**. Name it something like "SOR removals". Google shows a 16-letter password once.
+3. Put it in `.env` in the repo root (gitignored):
+   ```
+   GMAIL_ADDRESS=you@gmail.com
+   GMAIL_APP_PASSWORD=abcdabcdabcdabcd
+   ```
+   This password can only read mail over IMAP. It isn't your Google password, and you can delete it at any time in the same place.
+4. Test it. This logs in and lists the DPS emails it can see, and changes nothing:
+   ```
+   python3 fetch_removal_emails.py postgresql://localhost/sor --check
+   ```
+
+**Commands:**
+
+```
+python3 fetch_removal_emails.py postgresql://localhost/sor --dry-run   # preview each new email, change nothing
+python3 fetch_removal_emails.py postgresql://localhost/sor             # apply new ones
+```
+
+With Docker: `docker compose run --rm pipeline python3 fetch_removal_emails.py`.
+
+**What it does:**
+
+1. Logs in to Gmail (IMAP over SSL, read-only) and looks in All Mail for emails from `TxSOR@dps.texas.gov` from the last 30 days (`--days`). It doesn't mark them as read.
+2. Skips emails it has already handled. It remembers them by Message-ID in `removals.fetched_email`.
+3. **Checks the email really came from DPS** before using it. The subject must be "Removal from Texas Sex Offender Registry" and the From address must end in `@dps.texas.gov`. Gmail's own check, the `Authentication-Results` header that Gmail adds at the top, must also say `dmarc=pass` for `dps.texas.gov`. Headers lower down could have been written by the sender, so they're ignored. An email that fails is **not applied**. It's recorded as `rejected_sender`, written to the audit log, and the run exits with code 2. Check that email by hand.
+4. Saves a copy of the email in `data/removal_notices/` (gitignored, readable only by you; change it with `REMOVAL_NOTICE_DIR`). Then it runs the five steps.
+5. Logs the run in `ops.run` (shown on the admin page) and each removal in the audit log.
+
+If the database can't be reached, nothing is marked as handled, so the next run tries again. Exit codes: 0 done or nothing new, 1 error (Gmail login or database), 2 an email was rejected or refused, 3 applied but someone was missed.
+
+Tested with the real 2026-10-03 DPS email: it passes the sender check, and all 158 records parse. A forged email (From another domain, a failed DMARC check, or a fake `Authentication-Results` header below Gmail's) is rejected. See `tests/test_fetch_removal_emails.py`.
 
 ## Verification (2026-10-22)
 
@@ -62,6 +102,6 @@ Status check, five-step output and post-removal confirmation added; the n8n work
 
 ## Known gaps
 
-- The script doesn't check who sent the email. Whoever runs it confirms the email really came from DPS. The `--max` cap only limits the damage from a bad file.
+- `apply_removals.py` on its own doesn't check who sent the email, so when you run it by hand, make sure the email really came from DPS. `fetch_removal_emails.py` does check (see above). The `--max` cap only limits the damage from a bad file.
 - The ledger never expires. If someone removed earlier has to register again under the same DPS number, the ledger keeps deleting them from every refresh. The only fix today is by hand: `DELETE FROM removals.removed_individual WHERE dps_nbr = '...'`, then re-run the transform.
 - Anything that copies registry data elsewhere (exports, caches, a deployed API database) is outside this script and needs its own removal step.
